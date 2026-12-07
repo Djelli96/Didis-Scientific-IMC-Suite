@@ -1,0 +1,61 @@
+name: Validate Windows MSI with native Windows Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_asset:
+        description: Candidate MSI asset in this repository's v0.7.1 release
+        required: true
+        default: Didi-Scientific-IMC-Suite-Setup-0.7.1-x64-r2.msi
+        type: string
+      candidate_sha256:
+        description: Expected SHA-256 of the candidate MSI
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      CANDIDATE_ASSET: ${{ inputs.candidate_asset }}
+      CANDIDATE_SHA256: ${{ inputs.candidate_sha256 }}
+    steps:
+      - name: Check out validation helper
+        uses: actions/checkout@v4
+
+      - name: Download fixed-release baseline and candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CANDIDATE_ASSET -notmatch '^Didi-Scientific-IMC-Suite-Setup-0\.7\.1-x64(?:-r[0-9]+)?\.msi$') {
+            throw 'The candidate must be a version 0.7.1 MSI asset name, without any path or URL.'
+          }
+          if ($env:CANDIDATE_SHA256 -notmatch '^[0-9A-Fa-f]{64}$') {
+            throw 'candidate_sha256 must contain exactly 64 hexadecimal characters.'
+          }
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          $release = 'https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/'
+          Invoke-WebRequest -Uri ($release + 'Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi') -OutFile artifacts/baseline.msi
+          Invoke-WebRequest -Uri ($release + $env:CANDIDATE_ASSET) -OutFile artifacts/candidate.msi
+
+      - name: Exercise native MSI engine and installed converter
+        shell: pwsh
+        run: |
+          ./installer/validate-msi-windows.ps1 `
+            -CandidatePath artifacts/candidate.msi `
+            -CandidateSha256 $env:CANDIDATE_SHA256 `
+            -BaselinePath artifacts/baseline.msi `
+            -LogDirectory artifacts/logs
+
+      - name: Upload native Windows Server validation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-windows-server-2022-msi-validation
+          path: artifacts/logs/
+          if-no-files-found: warn
+          retention-days: 30

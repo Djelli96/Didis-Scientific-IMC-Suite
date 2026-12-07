@@ -9,9 +9,13 @@ Deutsch und Englisch lassen sich im Programm umschalten.
 
 ## Installation — Version 0.7.1
 
+**Windows: Installer-Revision r2** korrigiert den Paketkopf des ursprünglichen
+MSI, das Windows 11 beim Öffnen abweisen konnte. Bitte die Datei mit `-r2.msi`
+neu herunterladen. Die Anwendungsversion bleibt 0.7.1.
+
 | System | Download | Installation |
 |---|---|---|
-| Windows x64 | [Windows-Installer (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi) | MSI öffnen und installieren; Startmenüeintrag wird angelegt. |
+| Windows x64 | [Windows-Installer (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64-r2.msi) | MSI öffnen und installieren; Startmenüeintrag wird angelegt. |
 | Linux amd64, GLIBC ≥ 2.39 | [Debian-Paket (.deb)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/didis-scientific-imc-suite_0.7.1_amd64.deb) | Im Downloadverzeichnis den unten stehenden Befehl ausführen. |
 
 ```bash
@@ -182,7 +186,7 @@ analysis, transient current peaks, XY characteristic curves and test reports.
 Its simplified interface offers **Measurements**, **Analysis** and **Report**;
 the application language can be switched between German and English.
 
-Download the [Windows x64 MSI](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi)
+Download the [Windows x64 MSI](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64-r2.msi)
 or [Linux amd64 DEB](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/didis-scientific-imc-suite_0.7.1_amd64.deb).
 The installed application needs neither Rust nor Python. The Linux package requires
 GLIBC **2.39 or newer**; its system requirements are encoded in the package dependencies.

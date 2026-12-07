@@ -32,6 +32,26 @@ und die oben genannten Laufzeittests sind erfolgreich.
 
 ## Windows-Installer
 
+### Korrektur des MSI-Paketkopfs
+
+Das zuerst veröffentlichte MSI wurde auf Windows 11 beim Öffnen abgewiesen,
+obwohl der Wine-Test erfolgreich war. Die SummaryInformation-Eigenschaft PID 1
+enthielt Codepage **65001 (UTF-8)**. Microsoft verlangt für diesen Paketkopf eine
+**ANSI-Codepage**, unabhängig von der Codepage der Datenbanktabellen.
+Der bisherige 0.5.9-Installer verwendet dort 1252.
+
+Die Installer-Rezepte setzen deshalb ausdrücklich **Windows-1252** für die
+SummaryInformation. Bei wixl 0.103 muss zusätzlich `Product/@Codepage` auf 1252
+stehen, da diese Version den Wert in die SummaryInformation schreibt und
+`Package/@SummaryCodepage` nicht auswertet. Eine Paketprüfung kontrolliert den
+tatsächlich erzeugten Paketkopf. Die UTF-8-Daten in Dokumenten und Messdateien
+werden dadurch nicht verändert.
+
+Grundlagen: [Microsoft: Codepage Summary property](https://learn.microsoft.com/en-us/windows/win32/msi/codepage-summary)
+und [msitools 0.103: Builder](https://github.com/GNOME/msitools/blob/v0.103/tools/wixl/builder.vala#L396).
+Die nachstehenden Wine-Ergebnisse beziehen sich auf die Funktionstests; sie
+ersetzten keine native Windows-Installer-Prüfung.
+
 - Echte Vorgängerversion 0.5.9 in einem isolierten Wine-Profil installiert und
   anschließend mit dem 0.7.1-MSI aktualisiert. Die Vorgängerinstallation wurde
   erkannt und durch `RemoveExistingProducts` entfernt.

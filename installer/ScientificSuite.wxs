@@ -5,6 +5,7 @@
            Version="$(var.AppVersion)"
            UpgradeCode="739EEC19-1C4D-4CB4-986D-7F85ADB1C6A5"
            Scope="perUser">
+    <SummaryInformation Codepage="1252" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of Didi's Scientific IMC Suite is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/Djelli96/Didis-Scientific-IMC-Suite" />

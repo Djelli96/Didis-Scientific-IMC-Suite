@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- WiX v3 dialect for wixl on Linux. Native Windows builds use ScientificSuite.wxs (WiX 6). -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" Name="Didi's Scientific IMC Suite" Language="1033" Codepage="65001"
+  <!-- wixl 0.103 writes Product/@Codepage into SummaryInformation. Windows
+       requires an ANSI code page there; UTF-8 causes native error 1620. -->
+  <Product Id="*" Name="Didi's Scientific IMC Suite" Language="1033" Codepage="1252"
            Manufacturer="Djelli96" Version="$(var.AppVersion)"
            UpgradeCode="739EEC19-1C4D-4CB4-986D-7F85ADB1C6A5">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" />
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" SummaryCodepage="1252" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of Didi's Scientific IMC Suite is already installed." />
     <Media Id="1" Cabinet="ScientificSuite.cab" EmbedCab="yes" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/Djelli96/Didis-Scientific-IMC-Suite" />
