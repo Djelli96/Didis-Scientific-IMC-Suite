@@ -38,6 +38,14 @@ passenden Einheiten.
 - PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx mit Diagrammen) und Text
 - Mit Deckblatt, Inhaltsverzeichnis, Tabellen und Diagrammen
 - Microsoft Office wird nicht benötigt
+  
+#Beispielbericht
+<img width="900" height="1273" alt="Beispielbericht" src="https://github.com/user-attachments/assets/71c8024e-73ea-4cce-9330-9549fdcdbdc1" />
+
+#Suite
+<img width="1480" height="940" alt="Didis Suite 1" src="https://github.com/user-attachments/assets/ad2151ba-734b-4c13-8c0c-97e99de88dcc" />
+
+
 
 ## Starten
 
