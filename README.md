@@ -1,254 +1,189 @@
 # Didi's Scientific IMC Suite
 
-Desktop-Anwendung zur Auswertung von Messdaten aus imc-Messsystemen, geschrieben in Rust.
-Sie liest imc-RAW-Dateien direkt, rechnet sie in physikalische Werte mit richtiger Zeitachse um
-und erstellt fertige Prüfberichte.
+**Messdaten öffnen, Stromspitzen untersuchen, Kennlinien bilden und Prüfberichte erstellen — als native Rust-Desktopanwendung.**
 
-## Warum?
+Die Suite liest Messdateien aus imc-Systemen sowie Tabellen und offene Austauschformate.
+Skalierung, Zeitachsen, Kanaltrigger und Metadaten bleiben bei der Auswertung berücksichtigt.
+Die Oberfläche ist auf drei Arbeitsbereiche reduziert: **Messdaten**, **Auswertung** und **Bericht**.
+Deutsch und Englisch lassen sich im Programm umschalten.
 
-Bei imc-RAW-Dateien entscheiden zwei Angaben darüber, ob die Ergebnisse stimmen: die Skalierung
-der Rohwerte (`phys = roh × Faktor + Offset`) und die Zeiteinheit des Abtastintervalls
-(s, ms, µs …). Werden sie ignoriert, stimmen Amplituden und Abtastraten nicht und damit auch
-kein Spektrum. Die Suite liest beides aus der Datei und rechnet einheitlich in SI-Einheiten.
+## Installation
 
-## Neu in 0.7.1
+**Version 0.7.1 befindet sich im abschließenden Build. Die neuen Installer sind noch nicht veröffentlicht.**
 
-- Messdatenansicht mit großem Kurvenfenster, feinem Raster und Originalsample-Messcursorn A/B
-- Gemessene Peak-Werte direkt im Diagramm, Stromstoßauswertung mit Pulsbreite, Ladung und I²t
-- Powercurve / XY mit Messpunktwolke, Klassenmittel und Min/Max
-- IMC2-Mehrkanalfelder, komplexe Komponenten, Metadaten, Kanaltrigger und exakte 64-Bit-Rohwerte
-- Verifiziertes IMC3-Layout, JSON, HDF5 und Parquet; allgemeiner FAMOS-RAW-Export und Stapelkonvertierung
-- Linux-DEB und Windows-MSI
+Der derzeit verfügbare Windows-Installer ist
+[Version 0.5.9 (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.5.9/Didi-Scientific-IMC-Suite-Setup-0.5.9-x64.msi).
+Die unten beschriebenen Neuerungen beziehen sich auf den Quellcode für 0.7.1.
+Die Downloads für Windows x64 und Linux amd64 werden nach erfolgreichem Build
+und Upload hier eingetragen.
 
-Die geprüften Layouts und verbleibenden Grenzen sind in [FORMAT_SUPPORT.md](docs/FORMAT_SUPPORT.md) dokumentiert.
+[Veröffentlichte Versionen](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases)
 
-## Funktionen
+## Messdaten im Mittelpunkt
 
-**Import**
-- imc-FAMOS-RAW (.raw/.dat) mit eigenem Parser: Skalierung, Zeiteinheit, Ringpuffer, XY-Kanäle
-- CSV/TXT und Excel mit wählbarer Zeitspalte und Zeiteinheit
-- Kommandozeilenwerkzeug `imc-info`, um eine RAW-Datei mit imc FAMOS / imc STUDIO abzugleichen
+Dateien per **Öffnen** oder Drag-and-drop laden, einen Kanal in der Seitenleiste
+auswählen und die gewünschten Kurven mit den Kontrollkästchen einblenden.
+Eine integrierte Beispielmessung ist über das Dateimenü verfügbar.
 
-**Analysen**
-- Zeitbereich und Statistik: Kennwerte, Verteilung, Spitzen, Trend, Hüllkurve, Autokorrelation
-- Frequenzbereich: FFT, PSD (Welch), Oktav- und Terzbänder, Spektrogramm, STFT, Wavelet, Wasserfall
-- Signalaufbereitung: nullphasige Filter (als neuer Kanal), Datenqualität, Ausreißer, Messunsicherheit nach GUM
-- Korrelation: Pearson, Spearman, Kendall, Kreuzkorrelation mit Zeitversatz
-- Schwingung: ISO 10816/20816, Integration a → v → s, Hüllkurvenanalyse mit
-  Lagerschadensfrequenzen, Ordnungsanalyse mit Tachosignal, ISO 2631-1, DIN EN 60068
-- Elektrik: Echt-Effektivwert, Oberschwingungen und THD, Wirk-, Blind- und Scheinleistung,
-  cos φ, Welligkeit, Einschaltstrom
-- Mechanik: Rainflow-Zählung (ASTM E1049) mit Wöhlerlinie und Schadenssumme nach Miner,
-  Schwellwertereignisse, Drehzahl aus Tachoimpulsen, Sprungantwort, Kanalrechner für Formeln
+Die an FAMOS angelehnte Darstellung verwendet helle Diagrammflächen, ein feines
+Raster und farbige Messkurven. Kurven gleicher Einheit lassen sich überlagern.
+Zusammengehörige Zeitachsen sind gekoppelt; Mausrad, Verschieben und Bereichszoom
+ermöglichen die Untersuchung einzelner Ereignisse. **Messcursor A/B** rasten an
+Originalsamples ein und zeigen Werte sowie Differenzen an.
 
-Die Messgröße wird aus der Einheit erkannt (Beschleunigung, Geschwindigkeit, Weg, Spannung,
-Strom, Leistung, Temperatur, Kraft, Druck, Dehnung, Drehzahl). So rechnet jede Analyse mit den
-passenden Einheiten.
 
-**Berichte**
-- PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx mit Diagrammen) und Text
-- Mit Deckblatt, Inhaltsverzeichnis, Tabellen und Diagrammen
-- Microsoft Office wird nicht benötigt
+## Schnelle Stromstöße und Peak-Werte
 
-## Beispielbericht
-<img width="900" height="1273" alt="Beispielbericht" src="https://github.com/user-attachments/assets/71c8024e-73ea-4cce-9330-9549fdcdbdc1" />
+Der Schalter **Peak** beschriftet die gemessene Spitze direkt an der Kurve —
+wahlweise für den gesamten Kanal oder den sichtbaren Ausschnitt. Die Suche läuft
+über die Originalsamples vor der Datenreduktion für die Anzeige. Auch negative
+Stromstöße und Spitzen am Rand werden berücksichtigt.
 
-## Suite
-<img width="1480" height="940" alt="Didis Suite 1" src="https://github.com/user-attachments/assets/ad2151ba-734b-4c13-8c0c-97e99de88dcc" />
+Unter **Auswertung → Strom & Spannung** bietet die Stromstoßauswertung:
 
-## Demo-Downloads
+- Auswahl von Polarität, Grundwert, Zeitfenster und Breitenpegel;
+- gemessenen Peak mit Zeitpunkt und Sampleindex;
+- interpolierte Pulsbreite zwischen den Flanken;
+- Ladung und I²t innerhalb des ermittelten Breitenintervalls, bei Stromkanälen in Ampere umgerechnet.
 
-- [PDF](https://github.com/user-attachments/files/35957928/Demo_Bericht.pdf)
-- [Word](https://github.com/user-attachments/files/35957927/Demo_Bericht.docx)
-- [PowerPoint](https://github.com/user-attachments/files/35957922/Demo_Bericht.pptx)
-- [Excel-Bericht](https://github.com/user-attachments/files/35957924/Demo_Bericht.xlsx)
-- [Excel-Messdaten](https://github.com/user-attachments/files/35957926/Demo_Messdaten.xlsx)
-- [Text](https://github.com/user-attachments/files/35957923/Demo_Bericht.txt)
+Fehlende Flanken, Messlücken oder Segmentgrenzen ergeben keine erfundene vollständige
+Pulsbreite. Ein analoger Spitzenwert zwischen zwei Abtastpunkten ist aus einer
+Datei nicht rekonstruierbar.
 
-## Installer
 
-[Linux-x64-Paket 0.7.1 herunterladen (.deb)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/didis-scientific-imc-suite_0.7.1_amd64.deb)
+## Powercurve / XY-Kennlinien
 
-Linux-Paket bauen: `bash installer/build-linux.sh`. Die benötigten Bibliotheken und Mindest-GLIBC-Version stehen in den Paketabhängigkeiten.
+Der Hauptkanal bildet Y, der Zweitkanal X: beispielsweise Leistung über Drehzahl
+oder Windgeschwindigkeit. Die Ansicht zeigt die Messpunktwolke, Klassenmittel,
+Minimum und Maximum; die Tabelle ergänzt Standardabweichung und Punktanzahl.
+Die Klassenstatistik verwendet alle gültigen zugeordneten Messpunkte.
 
-## Windows-Installer
+Identische Zeitraster bleiben unverändert. Unterschiedliche Raster werden im
+gemeinsamen Zeitbereich unter Berücksichtigung der Triggerzeiten ausgerichtet.
+Die Funktion bildet allgemeine Messkennlinien und ersetzt keine Zertifizierung
+einer Windenergieanlage.
 
-[Windows-x64-Installer 0.7.1 herunterladen (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi)
-Für die Installation ist kein Rust nötig.
 
-Installer selbst bauen (Windows, Rust MSVC-Toolchain und WiX 6):
+## Unterstützte Datenformate
+
+| Format | Lesen | Schreiben | Umfang |
+|---|---|---|---|
+| IMC2 / FAMOS RAW, DAT | ja | ja | Skalierung, Codepages, Ringpuffer, Mehrkanalfelder, gemeinsame X-Achsen, XY, komplexe Komponenten, Gruppen, Texte, Einzelwerte und Kanaltrigger |
+| IMC3 RAW, DAT | begrenzt | nein | Verifiziertes Einkanal-Float32-Layout mit RC5- oder abschließendem RN1-Datenblock |
+| CSV, TSV, TXT, ASC | ja | CSV/TSV/TXT | Konfigurierbare Zeitspalte/-einheit beim Import; getrennte X/Y-Spalten je Kanal beim Export |
+| XLSX, XLSM, XLS, XLSB, ODS | ja | XLSX | Tabellenimport und Messdatenexport ohne Office-Laufzeit |
+| JSON | ja | ja | Suite-Schema einschließlich Metadaten und exakter 64-Bit-Rohwerte |
+| HDF5 | ja | ja | Komprimiertes Suite-Schema, Hartwich-Konverterlayout und definierte Kanalgruppen |
+| Parquet | ja | ja | Komprimiertes Suite-Schema sowie Import flacher numerischer Tabellen |
+| PDF, DOCX, PPTX | nein | ja | Analyseberichte mit Diagrammen und Tabellen |
+
+**Grenzen werden ausdrücklich angezeigt.** Unbekannte IMC3-Layouts, beliebige
+HDF5-Hierarchien und unbekannte Binärformate werden nicht als Messwerte geraten.
+IMC2-Typen 9/10 und vollständige BUS-/CAN-Ereignisdekodierung sind nicht implementiert.
+Physikalische Berechnungen verwenden `f64`; exakte 64-Bit-ADC-Werte werden separat erhalten.
+
+Die vollständigen Layouts, Exportgrenzen und Zeitachsenregeln stehen in
+[Datenformate und Funktionsgrenzen](docs/FORMAT_SUPPORT.md).
+Die ausgeführten Gegenprüfungen sind im [Prüfnachweis für 0.7.1](docs/VALIDATION_0.7.1.md) beschrieben.
+
+## Weitere Auswertungen und Berichte
+
+- **Zeit und Statistik:** Kennwerte, Histogramme, Peaks, Trends, Hüllkurve und Autokorrelation.
+- **Frequenz:** FFT, Welch-PSD, Oktav-/Terzbänder, Spektrogramm, STFT, Wavelet und Wasserfall.
+- **Signalaufbereitung:** Filter als neue Kanäle, Datenqualität, Ausreißer und Messunsicherheit.
+- **Korrelation:** Pearson, Spearman, Kendall und Kreuzkorrelation mit Zeitversatz.
+- **Schwingung:** Integration, Hüllkurvenspektrum mit Lagerfrequenzen, Tacho-/Ordnungsanalyse sowie vorhandene ISO-/DIN-Auswerteverfahren.
+- **Elektrik:** RMS, Harmonische, THD, Wirk-/Blind-/Scheinleistung, Leistungsfaktor, Welligkeit und Einschaltstrom.
+- **Mechanik:** Rainflow, Wöhlerlinie/Miner-Schaden, Schwellwertereignisse, Drehzahl, Sprungantwort und Kanalrechner.
+
+Gleichmäßig abtastende DSP-Verfahren prüfen das Zeitraster. Zusammenhängende
+Aufnahmesegmente lassen sich als einzelne Kanäle übernehmen. Eine manuelle
+Abtastrate ist eine ausdrückliche Interpretation der Daten und füllt keine Messlücken.
+
+Analyseergebnisse lassen sich im Bereich **Bericht** sammeln und als PDF, Word,
+PowerPoint, Excel oder Text ausgeben. Messdaten werden separat exportiert.
+
+## Stapelkonvertierung und Diagnose
+
+Die Installer enthalten `imc_convert` und `imc-info` zusätzlich zur Oberfläche.
+Unter Linux sind auch `imc-convert` und `scientific-suite` als Aufrufnamen vorhanden.
+Unter Windows liegen die Werkzeuge in `%LOCALAPPDATA%\Didi's Scientific IMC Suite`;
+sie werden mit ihrem vollständigen Pfad oder aus diesem Ordner aufgerufen.
+
+```bash
+imc_convert messungen/ --recursive --pattern '*.raw' --format h5 --output ausgabe/
+imc_convert a.raw b.dat --combine --format parquet --output ausgabe/
+imc_convert messung.raw --per-channel --delimiter ';' --format csv --output ausgabe/
+imc_convert messung.raw --absolute-time --format csv --output ausgabe/
+imc_convert messung.raw --list
+imc-info messung.raw --keys --values 10
+```
+
+Vorhandene Ausgaben benötigen `--overwrite`; Quelldateien sind als Ausgabe geschützt.
+Textdateien verwenden einen Dezimalpunkt. Die Diagnose mit `imc-info` richtet sich
+an IMC2-RAW-Dateien. Für eine optionale Python-Schnittstelle derselben Rust-Funktionen
+siehe [Python-Bindings](bindings/python/README.md).
+
+## Aus dem Quellcode bauen
+
+Benötigt werden Rust, ein C/C++-Compiler und CMake sowie die Systembibliotheken für
+Fenster, Schrift und Grafik. Die Versionsauflösung ist in `Cargo.lock` festgehalten.
+
+```bash
+cargo build --locked --release --bins
+cargo test --locked --release --all-targets
+cargo run --release --bin scientific_suite
+```
+
+Linux-Paket bauen:
+
+```bash
+bash installer/build-linux.sh
+```
+
+Windows-MSI unter Windows mit MSVC-Buildtools, CMake, Python 3 und WiX 6 bauen:
 
 ```powershell
 powershell -NoProfile -File installer/build.ps1
 ```
 
-Die MSI-Datei landet in `target/installer`.
+Für einen Windows-Crossbuild unter Linux gibt es zusätzlich
+[installer/build-windows.sh](installer/build-windows.sh). Dafür werden cargo-xwin,
+Clang/LLVM, CMake, Ninja, Wine, Python 3 und wixl benötigt. Die Pakete landen in `target/installer`.
+Mit `SUITE_RENDERER=wgpu` lässt sich alternativ zum standardmäßigen OpenGL-Renderer
+der WGPU-Renderer auswählen.
 
+## Herkunft und Lizenz
 
-## Starten
+Die Suite steht unter [Apache-2.0](LICENSE). Funktionale Referenzen für die
+eigenständigen Rust-Erweiterungen waren [IMCtermite](https://github.com/RecordEvolution/IMCtermite),
+[ImcFamosFile](https://github.com/Apollo3zehn/ImcFamosFile) und
+[FamosIMC3-Converter](https://github.com/Hartwich/FamosIMC3-Converter).
+Die Anwendung benötigt keines dieser Programme zur Laufzeit.
 
-Voraussetzung: [Rust](https://rustup.rs) (stable).
-
-```sh
-cargo run --release                                   # Oberfläche
-cargo run --release --bin imc-info -- messung.raw     # RAW-Datei prüfen
-cargo run --release --example demo_report -- ausgabe  # Beispielbericht in allen Formaten
-cargo test --lib                                      # Tests
-```
-
-In der Oberfläche erzeugt „🧪 Beispieldatei“ eine Demo-Messung (Wälzlager, Netz, DMS, Temperatur)
-als imc-RAW, mit der sich alle Register ausprobieren lassen.
-
-Über das Sprachmenü in der Werkzeugleiste kannst du zwischen Deutsch und Englisch wechseln.
-Mit `SUITE_LANGUAGE=en` startet die Oberfläche auf Englisch. Neu erzeugte Ergebnisse verwenden
-die gewählte Sprache; vorhandene Ergebnisse und importierte Kanalnamen bleiben unverändert.
-
-Unter Windows verwendet die Oberfläche standardmäßig OpenGL. Falls der Grafiktreiber
-damit Probleme hat, lässt sich die Anwendung mit der Umgebungsvariable
-`SUITE_RENDERER=wgpu` alternativ mit Wgpu starten.
-
-## Aufbau
-
-| Ordner | Inhalt |
-|---|---|
-| `src/io` | Import: imc-RAW-Parser, CSV/TXT, Excel |
-| `src/data` | Datenmodell (Kanäle, Zeitachse in Sekunden, Einheiten) |
-| `src/dsp` | Signalverarbeitung: FFT, Filter, Fenster, Welch, STFT, CWT, Hilbert, Integration |
-| `src/analysis` | Fachliche Auswertungen (je Thema ein Modul) |
-| `src/report` | Berichtsmodell, Diagramme, PDF/DOCX/PPTX/XLSX-Export |
-| `src/gui` | egui-Oberfläche mit Registern und Hintergrundjobs |
-
-## Lizenz
-
-Apache License 2.0 – siehe [LICENSE](LICENSE).
-
-## Hinweis
-
-Kein offizielles Produkt der imc Test & Measurement GmbH. imc, imc FAMOS und imc STUDIO
-sind Marken ihrer jeweiligen Inhaber.
+[Drittanbieterhinweise](THIRD_PARTY_NOTICES.md) erläutern die Abgrenzung und
+Abhängigkeiten. Die Installer enthalten die zugehörigen Lizenztexte.
 
 ---
 
-# Didi's Scientific IMC Suite (English)
+## English
 
-A desktop application written in Rust for analyzing measurement data from imc systems.
-It reads imc RAW files directly, converts raw samples to physical values on the correct
-time axis, and generates complete test reports.
+Didi's Scientific IMC Suite is a native Rust desktop application for measurement
+analysis, transient current peaks, XY characteristic curves and test reports.
+Its simplified interface offers **Measurements**, **Analysis** and **Report**;
+the application language can be switched between German and English.
 
-## Why?
+The 0.7.1 installers are still being built and have not been published yet.
+The currently available Windows installer is
+[version 0.5.9](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.5.9/Didi-Scientific-IMC-Suite-Setup-0.5.9-x64.msi).
+The features below describe the 0.7.1 source code. Windows and Linux download links
+will be added after the release assets have been built and uploaded.
 
-Two details determine whether an analysis of imc RAW files is accurate: how raw values are
-scaled (`physical value = raw value × scale factor + offset`) and the time unit of the sampling
-interval (s, ms, µs, etc.). Ignoring either leads to incorrect amplitudes or sampling rates,
-and therefore incorrect spectra. The suite reads both from the file and consistently converts
-values to SI units.
+Version 0.7.1 adds original-sample peak labels and A/B cursors, pulse width, charge
+and I²t, XY power curves, extended IMC2 support, verified IMC3 layouts, JSON/HDF5/
+Parquet interchange, FAMOS RAW export and batch conversion. Existing analyses and
+PDF/DOCX/PPTX/XLSX reports remain available. Unknown binary layouts are rejected;
+support is limited to the layouts documented in [FORMAT_SUPPORT.md](docs/FORMAT_SUPPORT.md).
 
-## New in 0.7.1
-
-Original-sample A/B measurement cursors and peak labels, transient pulse metrics,
-XY power curves, extended IMC2 metadata/component support, verified IMC3 layouts,
-JSON/HDF5/Parquet interchange, FAMOS RAW export and batch conversion. See
-[format support and limitations](docs/FORMAT_SUPPORT.md).
-
-## Features
-
-**Import**
-- imc FAMOS RAW (.raw/.dat) with a dedicated parser: scaling, time units, ring buffers, and XY channels
-- CSV/TXT and Excel with a configurable time column and time unit
-- The `imc-info` command-line tool for cross-checking RAW files against imc FAMOS / imc STUDIO
-
-**Analysis**
-- Time domain and statistics: descriptive statistics, distributions, peaks, trends, envelopes, and autocorrelation
-- Frequency domain: FFT, PSD (Welch), octave and one-third-octave bands, spectrograms, STFT, wavelets, and waterfall plots
-- Signal conditioning: zero-phase filtering (output to a new channel), data quality, outlier detection, and measurement uncertainty according to the GUM
-- Correlation: Pearson, Spearman, Kendall, and cross-correlation with time lag
-- Vibration: ISO 10816/20816, integration from acceleration to velocity to displacement, envelope
-  analysis with bearing fault frequencies, order analysis using a tachometer signal, ISO 2631-1, and DIN EN 60068
-- Electrical: true RMS, harmonics and THD, active, reactive, and apparent power,
-  cos φ, ripple, and inrush current
-- Mechanical: rainflow counting (ASTM E1049) with an S–N curve and cumulative damage by Miner's rule,
-  threshold events, rotational speed from tachometer pulses, step response, and a formula-based channel calculator
-
-The application identifies the measured quantity from its unit (acceleration, velocity, displacement,
-voltage, current, power, temperature, force, pressure, strain, or rotational speed). Each analysis
-then uses the appropriate units.
-
-**Reports**
-- PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx with charts), and plain text
-- Includes a cover page, table of contents, tables, and charts
-- Microsoft Office is not required
-
-## Sample Report
-<img width="900" height="1273" alt="Sample report" src="https://github.com/user-attachments/assets/71c8024e-73ea-4cce-9330-9549fdcdbdc1" />
-
-## Suite
-<img width="1480" height="940" alt="Didi's Scientific IMC Suite screenshot" src="https://github.com/user-attachments/assets/ad2151ba-734b-4c13-8c0c-97e99de88dcc" />
-
-## Demo Downloads
-
-- [PDF](https://github.com/user-attachments/files/35957928/Demo_Bericht.pdf)
-- [Word](https://github.com/user-attachments/files/35957927/Demo_Bericht.docx)
-- [PowerPoint](https://github.com/user-attachments/files/35957922/Demo_Bericht.pptx)
-- [Excel report](https://github.com/user-attachments/files/35957924/Demo_Bericht.xlsx)
-- [Excel measurement data](https://github.com/user-attachments/files/35957926/Demo_Messdaten.xlsx)
-- [Text](https://github.com/user-attachments/files/35957923/Demo_Bericht.txt)
-
-## Installers
-
-[Download the Linux x64 package 0.7.1 (.deb)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/didis-scientific-imc-suite_0.7.1_amd64.deb)
-
-Build the Linux package with `bash installer/build-linux.sh`. Package dependencies declare the required runtime libraries and minimum GLIBC version.
-
-## Windows Installer
-
-[Download the Windows x64 installer 0.7.1 (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi)
-Rust is not required to install the application.
-
-To build the installer yourself (Windows, Rust MSVC toolchain, and WiX 6):
-
-```powershell
-powershell -NoProfile -File installer/build.ps1
-```
-
-The MSI file is written to `target/installer`.
-
-## Getting Started
-
-Prerequisite for building from source: [Rust](https://rustup.rs) (stable).
-
-```sh
-cargo run --release                                   # Launch the GUI
-cargo run --release --bin imc-info -- messung.raw       # Inspect a RAW file
-cargo run --release --example demo_report -- ausgabe   # Generate a sample report in all formats
-cargo test --lib                                       # Run the tests
-```
-
-In the GUI, select “🧪 Sample file” to generate an imc RAW demo measurement
-with rolling-element bearing, mains, strain-gauge, and temperature data. You can use it to try every tab.
-
-Use the language menu in the toolbar to switch between German and English.
-Set `SUITE_LANGUAGE=en` to start the interface in English. New results use the selected language;
-existing results and imported channel names are unchanged.
-
-On Windows, the GUI uses OpenGL by default. If your graphics driver has trouble with OpenGL,
-set the environment variable `SUITE_RENDERER=wgpu` to launch the application with Wgpu instead.
-
-## Project Structure
-
-| Directory | Contents |
-|---|---|
-| `src/io` | Import: imc RAW parser, CSV/TXT, Excel |
-| `src/data` | Data model (channels, time axis in seconds, units) |
-| `src/dsp` | Signal processing: FFT, filters, window functions, Welch, STFT, CWT, Hilbert transform, integration |
-| `src/analysis` | Domain-specific analyses (one module per topic) |
-| `src/report` | Report model, charts, and PDF/DOCX/PPTX/XLSX export |
-| `src/gui` | egui interface with tabs and background jobs |
-
-## License
-
-Apache License 2.0 — see [LICENSE](LICENSE).
-
-## Notice
-
-This is not an official product of imc Test & Measurement GmbH. imc, imc FAMOS, and imc STUDIO
-are trademarks of their respective owners.
+Use the build and conversion commands above. See the [optional Python bindings](bindings/python/README.md)
+for scripted access to the same Rust importers and exporters.
