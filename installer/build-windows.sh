@@ -44,6 +44,7 @@ if [[ $package_only != true ]]; then
     env -u RUSTFLAGS -u CARGO_ENCODED_RUSTFLAGS -u TMPDIR \
         CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS='-C target-feature=+crt-static' \
         CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+        CMAKE_x86_64_pc_windows_msvc="$repo_dir/installer/cmake-windows-hdf5.py" \
         cargo xwin build --locked --release --bins --target "$target" --xwin-arch x86_64
 fi
 
@@ -53,8 +54,10 @@ mkdir -p -- "$stage_dir"
 for exe in scientific_suite.exe imc-info.exe imc_convert.exe; do
     install -m 755 -- "$binaries_dir/$exe" "$stage_dir/$exe"
 done
-for doc in README.md LICENSE THIRD_PARTY_NOTICES.md docs/FORMAT_SUPPORT.md; do
-    install -m 644 -- "$repo_dir/$doc" "$stage_dir/$(basename -- "$doc")"
+for doc in README.md LICENSE THIRD_PARTY_NOTICES.md docs/FORMAT_SUPPORT.md \
+    docs/VALIDATION_0.7.1.md docs/screenshots/01_daten.png \
+    docs/screenshots/07_stromstoss.png docs/screenshots/08_powercurve.png; do
+    install -D -m 644 -- "$repo_dir/$doc" "$stage_dir/$doc"
 done
 python3 "$repo_dir/installer/collect-licenses.py" "$stage_dir/THIRD_PARTY_LICENSES.txt"
 installer_file="$target_dir/installer/Didi-Scientific-IMC-Suite-Setup-$app_version-x64.msi"

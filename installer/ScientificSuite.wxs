@@ -36,9 +36,25 @@
           <File Source="LICENSE" />
           <File Source="THIRD_PARTY_NOTICES.md" />
           <File Source="THIRD_PARTY_LICENSES.txt" />
-          <File Source="docs/FORMAT_SUPPORT.md" />
           <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Documentation" Type="integer" Value="1" KeyPath="yes" />
         </Component>
+        <Directory Id="DocsFolder" Name="docs">
+          <Component Id="ReferenceDocumentation" Guid="50D2A329-4AE7-475A-BCA9-043D6C9CFF38">
+            <File Source="docs/FORMAT_SUPPORT.md" />
+            <File Source="docs/VALIDATION_0.7.1.md" />
+            <RemoveFolder Id="RemoveDocsFolder" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="ReferenceDocumentation" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+          <Directory Id="ScreenshotsFolder" Name="screenshots">
+            <Component Id="Screenshots" Guid="CC37B589-8A7B-4A68-BE02-2FBD2BF182F9">
+              <File Source="docs/screenshots/01_daten.png" />
+              <File Source="docs/screenshots/07_stromstoss.png" />
+              <File Source="docs/screenshots/08_powercurve.png" />
+              <RemoveFolder Id="RemoveScreenshotsFolder" On="uninstall" />
+              <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Screenshots" Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+          </Directory>
+        </Directory>
       </Directory>
     </StandardDirectory>
 
@@ -47,6 +63,8 @@
       <ComponentRef Id="Diagnostics" />
       <ComponentRef Id="Converter" />
       <ComponentRef Id="Documentation" />
+      <ComponentRef Id="ReferenceDocumentation" />
+      <ComponentRef Id="Screenshots" />
     </Feature>
   </Package>
 </Wix>

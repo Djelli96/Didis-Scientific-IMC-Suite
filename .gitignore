@@ -32,3 +32,6 @@ rustc-ice-*.txt
 .idea/
 Thumbs.db
 desktop.ini
+
+# Python helper caches
+__pycache__/

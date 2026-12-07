@@ -7,17 +7,23 @@ Skalierung, Zeitachsen, Kanaltrigger und Metadaten bleiben bei der Auswertung be
 Die Oberfläche ist auf drei Arbeitsbereiche reduziert: **Messdaten**, **Auswertung** und **Bericht**.
 Deutsch und Englisch lassen sich im Programm umschalten.
 
-## Installation
+## Installation — Version 0.7.1
 
-**Version 0.7.1 befindet sich im abschließenden Build. Die neuen Installer sind noch nicht veröffentlicht.**
+| System | Download | Installation |
+|---|---|---|
+| Windows x64 | [Windows-Installer (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi) | MSI öffnen und installieren; Startmenüeintrag wird angelegt. |
+| Linux amd64, GLIBC ≥ 2.39 | [Debian-Paket (.deb)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/didis-scientific-imc-suite_0.7.1_amd64.deb) | Im Downloadverzeichnis den unten stehenden Befehl ausführen. |
 
-Der derzeit verfügbare Windows-Installer ist
-[Version 0.5.9 (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.5.9/Didi-Scientific-IMC-Suite-Setup-0.5.9-x64.msi).
-Die unten beschriebenen Neuerungen beziehen sich auf den Quellcode für 0.7.1.
-Die Downloads für Windows x64 und Linux amd64 werden nach erfolgreichem Build
-und Upload hier eingetragen.
+```bash
+sudo apt install ./didis-scientific-imc-suite_0.7.1_amd64.deb
+```
 
-[Veröffentlichte Versionen](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases)
+Die fertige Anwendung benötigt weder eine Rust- noch eine Python-Installation.
+HDF5 ist in den Programmen eingebunden. Das Linux-Paket nennt seine benötigten
+Systembibliotheken und GLIBC ab Version **2.39** in den Paketabhängigkeiten;
+es ist dadurch nicht für jede ältere Linux-Distribution geeignet.
+
+[Alle Veröffentlichungen und Prüfsummen](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases)
 
 ## Messdaten im Mittelpunkt
 
@@ -31,6 +37,7 @@ Zusammengehörige Zeitachsen sind gekoppelt; Mausrad, Verschieben und Bereichszo
 ermöglichen die Untersuchung einzelner Ereignisse. **Messcursor A/B** rasten an
 Originalsamples ein und zeigen Werte sowie Differenzen an.
 
+![Messdatenansicht mit Kanalwahl und Kurven](docs/screenshots/01_daten.png)
 
 ## Schnelle Stromstöße und Peak-Werte
 
@@ -50,6 +57,7 @@ Fehlende Flanken, Messlücken oder Segmentgrenzen ergeben keine erfundene vollst
 Pulsbreite. Ein analoger Spitzenwert zwischen zwei Abtastpunkten ist aus einer
 Datei nicht rekonstruierbar.
 
+![Beispiel eines synthetischen 100-kHz-Stromstoßes](docs/screenshots/07_stromstoss.png)
 
 ## Powercurve / XY-Kennlinien
 
@@ -63,6 +71,7 @@ gemeinsamen Zeitbereich unter Berücksichtigung der Triggerzeiten ausgerichtet.
 Die Funktion bildet allgemeine Messkennlinien und ersetzt keine Zertifizierung
 einer Windenergieanlage.
 
+![XY-Kennlinie mit Messpunkten und Klassenstatistik](docs/screenshots/08_powercurve.png)
 
 ## Unterstützte Datenformate
 
@@ -173,11 +182,10 @@ analysis, transient current peaks, XY characteristic curves and test reports.
 Its simplified interface offers **Measurements**, **Analysis** and **Report**;
 the application language can be switched between German and English.
 
-The 0.7.1 installers are still being built and have not been published yet.
-The currently available Windows installer is
-[version 0.5.9](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.5.9/Didi-Scientific-IMC-Suite-Setup-0.5.9-x64.msi).
-The features below describe the 0.7.1 source code. Windows and Linux download links
-will be added after the release assets have been built and uploaded.
+Download the [Windows x64 MSI](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi)
+or [Linux amd64 DEB](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/didis-scientific-imc-suite_0.7.1_amd64.deb).
+The installed application needs neither Rust nor Python. The Linux package requires
+GLIBC **2.39 or newer**; its system requirements are encoded in the package dependencies.
 
 Version 0.7.1 adds original-sample peak labels and A/B cursors, pulse width, charge
 and I²t, XY power curves, extended IMC2 support, verified IMC3 layouts, JSON/HDF5/

@@ -23,7 +23,12 @@ for suite_bin in scientific_suite imc-info imc_convert; do
 done
 ln -s scientific_suite "$suite_stage/usr/bin/scientific-suite"
 ln -s imc_convert "$suite_stage/usr/bin/imc-convert"
-install -m644 README.md LICENSE THIRD_PARTY_NOTICES.md docs/FORMAT_SUPPORT.md "$suite_doc/"
+install -m644 README.md LICENSE THIRD_PARTY_NOTICES.md "$suite_doc/"
+install -d "$suite_doc/docs/screenshots"
+install -m644 docs/FORMAT_SUPPORT.md docs/VALIDATION_0.7.1.md "$suite_doc/docs/"
+for suite_shot in 01_daten 07_stromstoss 08_powercurve; do
+    install -m644 "docs/screenshots/$suite_shot.png" "$suite_doc/docs/screenshots/"
+done
 CARGO="$suite_cargo" python3 installer/collect-licenses.py "$suite_doc/THIRD_PARTY_LICENSES.txt"
 install -m644 installer/scientific-suite.svg "$suite_stage/usr/share/icons/hicolor/scalable/apps/scientific-suite.svg"
 install -m644 installer/scientific-suite.desktop "$suite_stage/usr/share/applications/scientific-suite.desktop"
@@ -35,7 +40,7 @@ Section: science
 Priority: optional
 Architecture: $suite_arch
 Maintainer: Didi Scientific IMC Suite <noreply@users.noreply.github.com>
-Depends: libc6 (>= $suite_glibc), libgcc-s1, libfontconfig1, libfreetype6, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libwayland-client0, libegl1, libgl1
+Depends: libc6 (>= $suite_glibc), libgcc-s1, libfontconfig1, libfreetype6, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libegl1, libgl1
 Recommends: xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-kde, zenity, fonts-dejavu-core
 Homepage: https://github.com/Djelli96/Didis-Scientific-IMC-Suite
 Description: Scientific measurement analysis and IMC2/IMC3 conversion
@@ -43,6 +48,27 @@ Description: Scientific measurement analysis and IMC2/IMC3 conversion
  signal analyses, CSV/JSON/HDF5/Parquet/FAMOS conversion and test reports.
 CONTROL
 chmod 644 "$suite_stage/DEBIAN/control"
+python3 - "$suite_stage" <<'PY'
+import hashlib
+from pathlib import Path
+import sys
+
+stage = Path(sys.argv[1])
+# Temporary-directory ACLs must not become package directory permissions.
+stage.chmod(0o755)
+for path in stage.rglob('*'):
+    if not path.is_symlink():
+        path.chmod(0o755 if path.is_dir() else 0o644)
+for name in ('scientific_suite', 'imc-info', 'imc_convert'):
+    (stage / 'usr/bin' / name).chmod(0o755)
+lines = []
+for path in sorted((stage / 'usr').rglob('*')):
+    if path.is_file() and not path.is_symlink():
+        lines.append(f'{hashlib.md5(path.read_bytes()).hexdigest()}  {path.relative_to(stage)}\n')
+manifest = stage / 'DEBIAN/md5sums'
+manifest.write_text(''.join(lines))
+manifest.chmod(0o644)
+PY
 mkdir -p "$suite_target/installer"
 suite_output="$suite_target/installer/${suite_pkg}_${suite_version}_${suite_arch}.deb"
 dpkg-deb --root-owner-group --build "$suite_stage" "$suite_output"

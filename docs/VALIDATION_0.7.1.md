@@ -3,6 +3,65 @@
 Geprüft am 7. Dezember 2026. Die Angaben beziehen sich auf die dokumentierten
 Layouts; sie sind keine Zusage für unbekannte Varianten des Herstellerformats.
 
+## Build und Oberfläche
+
+- Rust 1.100.1, Linux x86_64; `cargo test --locked --release --all-targets`:
+  insgesamt **150 Tests bestanden**, keine fehlgeschlagenen Tests.
+- Windows x64/MSVC: Release-Build aller drei Programme mit statischer C-Laufzeit
+  und statisch eingebundenem HDF5 erfolgreich. Die fehlenden Debug-PDB-Dateien
+  des Microsoft-CRT erzeugen Linkerwarnungen, keine fehlenden Laufzeitbibliotheken.
+- Native Linux-Oberfläche unter Xvfb/Software-OpenGL gestartet und alle acht
+  Demoansichten erfolgreich erzeugt.
+- Windows-Oberfläche unter Wine/Xvfb gestartet und acht Demoansichten erfolgreich
+  erzeugt, einschließlich des synthetischen 100-kHz-Stromstoßes und der XY-Kennlinie.
+  Die drei README-Abbildungen stammen aus diesem Lauf.
+- Windows-Konverter unter Wine: reale XY-RAW-Datei über HDF5 nach JSON
+  konvertiert; 13.094 Samples erhalten.
+- Optionale Python-Erweiterung als natives Release-Modul gebaut und einen
+  Integrationstest erfolgreich ausgeführt: Kanalabfragen, Metadaten, NaN,
+  Mikrosekundenachsen, CSV-/TSV- und Parquet-Ausgabe sowie Fehlerbehandlung.
+
+Wine-Prüfungen ersetzen keine Ausführung auf einem physischen Windows-System.
+Die Paketprüfung prüft zusätzlich die installierten Programme.
+
+Der zusätzliche strenge Clippy-Lauf mit `-D warnings` ist nicht warnungsfrei:
+Stil- und Komplexitätshinweise betreffen unter anderem Indexschleifen,
+verschachtelte Bedingungen, Tupeltypen und die Größe eines Worker-Enums.
+Diese wurden nicht als Fehler der Messwertprüfung behandelt; die Release-Builds
+und die oben genannten Laufzeittests sind erfolgreich.
+
+## Windows-Installer
+
+- Echte Vorgängerversion 0.5.9 in einem isolierten Wine-Profil installiert und
+  anschließend mit dem 0.7.1-MSI aktualisiert. Die Vorgängerinstallation wurde
+  erkannt und durch `RemoveExistingProducts` entfernt.
+- Produktversion, Upgrade-/Downgrade-Regeln, Benutzer-Registrierungseinträge und
+  Startmenüverknüpfung geprüft. Alle zwölf installierten Dateien stimmen mit
+  den extrahierten MSI-Dateien überein.
+- Alle drei Programme sind x64-PE-Dateien; ihre DLL-Importe beziehen sich nur auf
+  Windows-Systembibliotheken.
+- Der tatsächlich installierte Konverter verarbeitet die reale XY-Messung
+  über HDF5 nach JSON mit 13.094 erhaltenen Samples.
+- Stille Deinstallation erfolgreich: Dateien und die danach leeren
+  Anwendungs-/Dokumentationsverzeichnisse wurden entfernt.
+
+## Linux-Installer
+
+- Debian-Paket `didis-scientific-imc-suite`, Version 0.7.1, Architektur amd64;
+  Mindestanforderung **GLIBC 2.39**. Der Build ermittelt diese aus allen drei
+  ausführbaren Programmen.
+- Tatsächliche Installation mit `dpkg --install` erfolgreich. Die installierten
+  Programme stimmen mit den gebauten Dateien überein; die zusätzlichen
+  Aufrufnamen `scientific-suite` und `imc-convert` sind korrekt verknüpft.
+- Installierte Oberfläche unter Xvfb/Software-OpenGL gestartet und alle acht
+  Demoansichten erzeugt. Installierter Konverter: RAW → HDF5 → JSON mit
+  2.402 erhaltenen Samples erfolgreich.
+- Deinstallation mit `dpkg --purge` erfolgreich; Programme, Verknüpfungen,
+  Desktopdatei, Symbol und Dokumentationsverzeichnis wurden entfernt.
+- Die finale Paketdatei enthält zusätzlich die Standard-`md5sums`-Liste für
+  die Dateiprüfung durch `dpkg`. Release-Downloads erhalten separate
+  SHA-256-Prüfsummen.
+
 ## Automatisierte und unabhängige Datenprüfungen
 
 - 123 Rust-Bibliothekstests bestanden, darunter Originalsample-Peaks,
@@ -14,6 +73,9 @@ Layouts; sie sind keine Zusage für unbekannte Varianten des Herstellerformats.
 - Zehn IMC3-/HDF5-Integrationstests bestanden, einschließlich expliziter
   Nutzdatenlängen, Markerbytes innerhalb von Samples, abgewiesener unbekannter
   Layouts, Kompression, NaN/Inf, komplexer Komponenten und exakter 64-Bit-Werte.
+- Sechs Parquet-Integrationstests bestanden, einschließlich exakter 64-Bit-Werte,
+  komplexer Komponenten, Metadaten, leerer Datensätze sowie der Abweisung
+  mehrdeutiger Zeitspalten und nicht exakt darstellbarer Integer-Zeitstempel.
 - 95 öffentliche IMC2-Referenzdateien mit dem Rust-Parser eingelesen.
   Davon ist eine Datei absichtlich beschädigt und liefert ausdrückliche
   Kürzungswarnungen; dies wurde nicht als fehlerfreie Messung bewertet.

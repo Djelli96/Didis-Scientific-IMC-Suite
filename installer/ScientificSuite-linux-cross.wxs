@@ -33,9 +33,25 @@
             <File Id="License" Source="$(var.SourceDir)/LICENSE" />
             <File Id="ThirdPartyNotices" Source="$(var.SourceDir)/THIRD_PARTY_NOTICES.md" />
             <File Id="ThirdPartyLicenses" Source="$(var.SourceDir)/THIRD_PARTY_LICENSES.txt" />
-            <File Id="FormatSupport" Source="$(var.SourceDir)/FORMAT_SUPPORT.md" />
             <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Documentation" Type="integer" Value="1" KeyPath="yes" />
           </Component>
+          <Directory Id="DocsFolder" Name="docs">
+            <Component Id="ReferenceDocumentation" Guid="50D2A329-4AE7-475A-BCA9-043D6C9CFF38" Win64="yes">
+              <File Id="FormatSupport" Source="$(var.SourceDir)/docs/FORMAT_SUPPORT.md" />
+              <File Id="ReleaseValidation" Source="$(var.SourceDir)/docs/VALIDATION_0.7.1.md" />
+              <RemoveFolder Id="RemoveDocsFolder" On="uninstall" />
+              <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="ReferenceDocumentation" Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+            <Directory Id="ScreenshotsFolder" Name="screenshots">
+              <Component Id="Screenshots" Guid="CC37B589-8A7B-4A68-BE02-2FBD2BF182F9" Win64="yes">
+                <File Id="DataScreenshot" Source="$(var.SourceDir)/docs/screenshots/01_daten.png" />
+                <File Id="PeakScreenshot" Source="$(var.SourceDir)/docs/screenshots/07_stromstoss.png" />
+                <File Id="PowercurveScreenshot" Source="$(var.SourceDir)/docs/screenshots/08_powercurve.png" />
+                <RemoveFolder Id="RemoveScreenshotsFolder" On="uninstall" />
+                <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Screenshots" Type="integer" Value="1" KeyPath="yes" />
+              </Component>
+            </Directory>
+          </Directory>
         </Directory>
       </Directory>
     </Directory>
@@ -44,6 +60,8 @@
       <ComponentRef Id="Diagnostics" />
       <ComponentRef Id="Converter" />
       <ComponentRef Id="Documentation" />
+      <ComponentRef Id="ReferenceDocumentation" />
+      <ComponentRef Id="Screenshots" />
     </Feature>
   </Product>
 </Wix>
