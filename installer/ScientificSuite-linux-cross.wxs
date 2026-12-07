@@ -2,7 +2,7 @@
 <!-- WiX v3 dialect for wixl on Linux. Native Windows builds use ScientificSuite.wxs (WiX 6). -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <!-- wixl 0.103 writes Product/@Codepage into SummaryInformation. Windows
-       requires an ANSI code page there; UTF-8 causes native error 1620. -->
+       requires an ANSI code page there; use 1252 for Windows compatibility. -->
   <Product Id="*" Name="Didi's Scientific IMC Suite" Language="1033" Codepage="1252"
            Manufacturer="Djelli96" Version="$(var.AppVersion)"
            UpgradeCode="739EEC19-1C4D-4CB4-986D-7F85ADB1C6A5">

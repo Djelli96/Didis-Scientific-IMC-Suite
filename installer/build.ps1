@@ -60,6 +60,8 @@ try {
         & $Wix @wixArguments
     }
     if ($LASTEXITCODE -ne 0) { throw 'WiX could not build the installer.' }
+    & $python.Source (Join-Path $PSScriptRoot 'validate-msi.py') $installer
+    if ($LASTEXITCODE -ne 0) { throw 'The generated MSI failed its metadata validation.' }
     Get-Item -LiteralPath $installer
 }
 finally {

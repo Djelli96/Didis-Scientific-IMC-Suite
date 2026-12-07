@@ -63,5 +63,6 @@ python3 "$repo_dir/installer/collect-licenses.py" "$stage_dir/THIRD_PARTY_LICENS
 installer_file="$target_dir/installer/Didi-Scientific-IMC-Suite-Setup-$app_version-x64.msi"
 wixl --arch x64 -D "AppVersion=$app_version" -D "SourceDir=$stage_dir" \
     "$repo_dir/installer/ScientificSuite-linux-cross.wxs" -o "$installer_file"
+python3 "$repo_dir/installer/validate-msi.py" "$installer_file"
 msiextract --list "$installer_file"
 printf 'Windows installer: %s\n' "$installer_file"
