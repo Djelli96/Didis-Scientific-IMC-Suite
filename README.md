@@ -1,4 +1,4 @@
-# Didi's Scientific IMC Suite
+[Demo_Bericht.pptx](https://github.com/user-attachments/files/35957922/Demo_Bericht.pptx)# Didi's Scientific IMC Suite
 
 Desktop-Anwendung zur Auswertung von Messdaten aus imc-Messsystemen, geschrieben in Rust.
 Sie liest imc-RAW-Dateien direkt, rechnet sie in physikalische Werte mit richtiger Zeitachse um
@@ -45,6 +45,12 @@ passenden Einheiten.
 #Suite
 <img width="1480" height="940" alt="Didis Suite 1" src="https://github.com/user-attachments/assets/ad2151ba-734b-4c13-8c0c-97e99de88dcc" />
 
+#Demo Reports 
+[Up[Demo_Bericht.txt](https://github.com/user-attachments/files/35957923/Demo_Bericht.txt)[Demo_Bericht.pdf](https://github.com/user-attachments/files/35957928/Demo_Bericht.pdf)
+[Demo_Bericht.docx](https://github.com/user-attachments/files/35957927/Demo_Bericht.docx)
+[Demo_Messdaten.xlsx](https://github.com/user-attachments/files/35957926/Demo_Messdaten.xlsx)
+[Demo_Bericht.xlsx](https://github.com/user-attachments/files/35957924/Demo_Bericht.xlsx)
+loading Demo_Bericht.pptx…]()
 
 
 ## Starten
