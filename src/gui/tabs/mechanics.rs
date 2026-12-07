@@ -105,7 +105,9 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
 }
 
 fn tacho_action(app: &mut App) {
-    let Some(file) = app.state.active else { return };
+    let Some(revision) = app.state.active_data().map(|d| d.revision.clone()) else {
+        return;
+    };
     let ppr = app.state.p.pulses_per_rev;
     let Some(s) = primary(app) else { return };
     app.spawn(format!("Drehzahl aus {}", s.name), move || {
@@ -121,7 +123,7 @@ fn tacho_action(app: &mut App) {
             source_x_unit: "s".into(),
         };
         Ok(Output::NewChannel {
-            file,
+            revision,
             channel,
             result: Some(out),
         })
@@ -129,8 +131,8 @@ fn tacho_action(app: &mut App) {
 }
 
 fn calc_action(app: &mut App) {
-    let Some(file) = app.state.active else { return };
-    let Some(ds) = app.state.dataset() else { return };
+    let Some(data) = app.state.active_data() else { return };
+    let (ds, revision) = (data.ds.clone(), data.revision.clone());
     let (f, name, unit) = (
         app.state.p.calc_formula.trim().to_string(),
         app.state.p.calc_name.trim().to_string(),
@@ -166,7 +168,7 @@ fn calc_action(app: &mut App) {
                 .push(PlotSpec::xy(format!("{name} = {f}"), "Zeit [s]", s.y_label(), vec![time_series_plot(&s, 4000)]));
         }
         Ok(Output::NewChannel {
-            file,
+            revision,
             channel,
             result: Some(out),
         })

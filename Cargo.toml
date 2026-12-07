@@ -1,10 +1,11 @@
 [package]
 name = "scientific_suite"
-version = "0.1.0"
+version = "0.5.9"
 edition = "2024"
+default-run = "scientific_suite"
 description = "Didi's Scientific IMC Suite – Auswertung von imc-Messdaten: RAW-Import, Signalanalyse und Berichte (PDF/DOCX/PPTX/XLSX)"
 license = "Apache-2.0"
-repository = "https://github.com/Djelli96/Didi-s-Scientific-IMC-Suite"
+repository = "https://github.com/Djelli96/Didis-Scientific-IMC-Suite"
 readme = "README.md"
 
 [lib]
@@ -36,6 +37,9 @@ rust_xlsxwriter = "0.105.0"
 rustfft = "6.4.1"
 thiserror = "2.0.21"
 zip = "9.9.0"
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38.0", features = ["glow"] }
 
 # DSP-Code ist im Debug-Build sonst sehr langsam
 [profile.dev]

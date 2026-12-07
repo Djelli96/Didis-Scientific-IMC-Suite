@@ -355,16 +355,17 @@ pub fn ripple(sig: &Signal) -> AnalysisOutput {
 pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
     let x = &sig.values;
     let n = x.len();
+    ensure!(n >= 8, "Signal zu kurz für die Einschaltstrom-Auswertung");
     let tail = &x[n - (n / 5).max(2)..];
     let f0 = f0.unwrap_or_else(|| fundamental(tail, sig.fs));
-    let win = if f0 > 0.0 { (sig.fs / f0).round() as usize } else { (0.01 * sig.fs) as usize }.clamp(2, n / 4);
+    let win = if f0 > 0.0 { (sig.fs / f0).round() as usize } else { (0.01 * sig.fs) as usize }.max(2);
+    ensure!(win <= n / 4, "Signal zu kurz für vier Effektivwert-Fenster der Einschaltstrom-Auswertung");
     let blocks: Vec<(f64, f64)> = x
         .chunks(win)
         .filter(|c| c.len() == win)
         .enumerate()
         .map(|(k, c)| (sig.t0 + (k * win + win / 2) as f64 / sig.fs, dsp::rms(c)))
         .collect();
-    ensure!(blocks.len() >= 4, "Signal zu kurz für die Einschaltstrom-Auswertung");
     let i_ss = dsp::rms(tail);
     let (ipk_idx, _) = x
         .iter()
@@ -429,6 +430,25 @@ pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    fn inrush_rejects_signals_shorter_than_four_two_sample_windows() {
+        let mut sig = Signal {
+            name: "Strom".into(),
+            unit: "A".into(),
+            values: Vec::new(),
+            fs: 100.0,
+            t0: 0.0,
+            processing: None,
+        };
+        for n in 0..8 {
+            sig.values.resize(n, 1.0);
+            assert!(inrush(&sig, None).is_err());
+        }
+        sig.values.resize(8, 1.0);
+        assert!(inrush(&sig, None).is_ok());
+        assert!(inrush(&sig, Some(25.0)).is_err());
+    }
 
     #[test]
     fn thd_of_known_signal() {

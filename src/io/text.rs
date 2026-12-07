@@ -61,7 +61,10 @@ pub fn read_text(bytes: &[u8]) -> anyhow::Result<RawTable> {
                     } else if let Some(v) = parse_num(f, dec) {
                         Cell::Num(v)
                     } else {
-                        Cell::Text(f.trim_matches('"').to_string())
+                        Cell::Text(match f.strip_prefix('"').and_then(|f| f.strip_suffix('"')) {
+                            Some(quoted) => quoted.replace("\"\"", "\""),
+                            None => f.to_string(),
+                        })
                     }
                 })
                 .collect()
@@ -86,10 +89,34 @@ fn decode(bytes: &[u8]) -> String {
 }
 
 fn split(line: &str, d: Delim) -> Vec<&str> {
-    match d {
-        Delim::Char(c) => line.split(c).collect(),
-        Delim::Whitespace => line.split_whitespace().collect(),
+    let Delim::Char(delimiter) = d else {
+        return line.split_whitespace().collect();
+    };
+    if !line.contains('"') {
+        return line.split(delimiter).collect();
     }
+
+    let mut fields = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+    let mut at_start = true;
+    let mut chars = line.char_indices().peekable();
+    while let Some((i, ch)) = chars.next() {
+        if quoted {
+            if ch == '"' && chars.next_if(|&(_, next)| next == '"').is_none() {
+                quoted = false;
+            }
+        } else if ch == delimiter {
+            fields.push(&line[start..i]);
+            start = i + ch.len_utf8();
+            at_start = true;
+        } else if at_start && !ch.is_whitespace() {
+            quoted = ch == '"';
+            at_start = false;
+        }
+    }
+    fields.push(&line[start..]);
+    fields
 }
 
 /// Zahl mit gegebenem Dezimalzeichen; Tausendertrennzeichen werden nicht akzeptiert,
@@ -130,6 +157,14 @@ mod tests {
         let t = read_text(csv.as_bytes()).unwrap();
         assert_eq!(t.units, ["s", "g"]);
         assert_eq!(t.columns[1].len(), 5);
+    }
+
+    #[test]
+    fn quoted_fields_keep_delimiters_and_escaped_quotes() {
+        let csv = "Zeit,\"Strom, Phase \"\"A\"\"\"\n0,1.5\n1,2.0\n";
+        let t = read_text(csv.as_bytes()).unwrap();
+        assert_eq!(t.headers, ["Zeit", "Strom, Phase \"A\""]);
+        assert_eq!(t.columns[1], vec![1.5, 2.0]);
     }
 
     #[test]

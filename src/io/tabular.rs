@@ -1,6 +1,8 @@
 //! Gemeinsame Logik für CSV und Excel: Kopfzeile, Einheitenzeile und Datenbereich
 //! in einem Zellraster erkennen.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::data::RawTable;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,18 +32,16 @@ pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
         let n_filled = row.iter().filter(|c| !matches!(c, Cell::Empty)).count();
         n_num > 0 && n_num * 2 >= n_filled
     };
+    let is_empty_row = |row: &Vec<Cell>| row.iter().all(|c| matches!(c, Cell::Empty));
 
-    // Datenbeginn: erste Zeile, ab der mehrere Zeilen in Folge numerisch sind
+    // Datenbeginn: mehrere numerische Zeilen in Folge. Leere Messzeilen unterbrechen sie nicht.
     let data_start = (0..grid.len())
-        .find(|&r| {
-            let end = (r + 5).min(grid.len());
-            grid[r..end].iter().all(is_numeric_row)
-        })
+        .find(|&r| is_numeric_row(&grid[r]) && grid[r..].iter().filter(|row| !is_empty_row(row)).take(5).all(is_numeric_row))
         .ok_or_else(|| anyhow::anyhow!("Kein numerischer Datenbereich gefunden"))?;
 
     // Spaltenanzahl = häufigste Anzahl numerischer Zellen im Datenbereich
     let width = {
-        let mut counts = std::collections::HashMap::new();
+        let mut counts = HashMap::new();
         for row in grid[data_start..].iter().take(500).filter(|r| is_numeric_row(r)) {
             let last = row.iter().rposition(|c| !matches!(c, Cell::Empty)).map(|p| p + 1).unwrap_or(0);
             *counts.entry(last).or_insert(0usize) += 1;
@@ -49,6 +49,16 @@ pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
         counts.into_iter().max_by_key(|&(w, c)| (c, w)).map(|(w, _)| w).unwrap_or(0)
     };
     anyhow::ensure!(width > 0, "Keine Spalten erkannt");
+    // Eine selten belegte letzte Messspalte gehört ebenfalls zur Tabelle. Einzelne Zahlen
+    // hinter dem Datenraster (z. B. ein Wert in einer Fußnote) verbreitern es dagegen nicht.
+    let width = grid[data_start..]
+        .iter()
+        .filter(|row| is_numeric_row(row))
+        .filter(|row| row.iter().take(width).any(Cell::is_num))
+        .filter_map(|row| row.iter().rposition(Cell::is_num).map(|p| p + 1))
+        .max()
+        .unwrap_or(width)
+        .max(width);
 
     // Kopf- und Einheitenzeile oberhalb des Datenbereichs
     let text_rows: Vec<usize> = (0..data_start)
@@ -66,7 +76,7 @@ pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
     let mut units = Vec::with_capacity(width);
     for c in 0..width {
         let raw = header_row.and_then(|r| grid[r].get(c)).map(|c| c.text()).unwrap_or_default();
-        let raw = raw.trim().trim_matches('"').trim().to_string();
+        let raw = raw.trim().to_string();
         let name = if raw.is_empty() { format!("Spalte {}", c + 1) } else { raw };
         let mut unit = unit_row
             .and_then(|r| grid[r].get(c))
@@ -78,19 +88,27 @@ pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
         headers.push(name);
         units.push(unit);
     }
-    // Doppelte Spaltennamen eindeutig machen
-    for i in 0..headers.len() {
-        let dup = headers[..i].iter().filter(|h| **h == headers[i]).count();
-        if dup > 0 {
-            headers[i] = format!("{} ({})", headers[i], dup + 1);
+    // Doppelte Namen umbenennen, ohne vorhandene Namen wie "U (2)" zu belegen.
+    let mut reserved: HashSet<_> = headers.iter().cloned().collect();
+    let mut occurrences = HashMap::new();
+    for header in &mut headers {
+        let suffix = occurrences.entry(header.clone()).or_insert(0);
+        *suffix += 1;
+        if *suffix == 1 {
+            continue;
+        }
+        loop {
+            let candidate = format!("{header} ({suffix})");
+            if reserved.insert(candidate.clone()) {
+                *header = candidate;
+                break;
+            }
+            *suffix += 1;
         }
     }
 
     let mut columns = vec![Vec::with_capacity(grid.len() - data_start); width];
     for row in &grid[data_start..] {
-        if row.iter().all(|c| matches!(c, Cell::Empty)) {
-            continue;
-        }
         for (c, col) in columns.iter_mut().enumerate() {
             col.push(match row.get(c) {
                 Some(Cell::Num(v)) => *v,
@@ -164,5 +182,37 @@ mod tests {
         assert_eq!(tab.headers, ["Zeit", "xl", "xr"]);
         assert_eq!(tab.units, ["s", "V", "V"]);
         assert_eq!(tab.columns[1], vec![1.0, 1.5]);
+    }
+
+    #[test]
+    fn duplicate_names_do_not_replace_existing_names() {
+        let g = vec![vec![t("U"), t("U"), t("U (2)"), t("U")], vec![Cell::Num(1.0); 4], vec![Cell::Num(2.0); 4]];
+        let tab = grid_to_table(&g).unwrap();
+        assert_eq!(tab.headers, ["U", "U (3)", "U (2)", "U (4)"]);
+    }
+
+    #[test]
+    fn empty_measurement_rows_do_not_compress_the_timeline() {
+        let g = vec![vec![t("U")], vec![Cell::Num(1.0)], vec![Cell::Empty], vec![Cell::Num(5.0)]];
+        let tab = grid_to_table(&g).unwrap();
+        assert!(tab.columns[0][1].is_nan());
+        let ds = tab.to_dataset(&crate::data::TableConfig::default()).unwrap();
+        assert_eq!(ds.channels[0].values, vec![1.0, 3.0, 5.0]);
+    }
+
+    #[test]
+    fn sparse_trailing_data_column_is_preserved() {
+        let g = vec![
+            vec![t("Zeit"), t("U"), t("I")],
+            vec![Cell::Num(0.0), Cell::Num(1.0), Cell::Empty],
+            vec![Cell::Num(1.0), Cell::Num(2.0), Cell::Empty],
+            vec![Cell::Num(2.0), Cell::Num(3.0), Cell::Num(9.0)],
+            vec![Cell::Num(3.0), Cell::Num(4.0), Cell::Empty],
+            vec![Cell::Num(4.0), Cell::Num(5.0), Cell::Empty],
+            vec![t("Fußnote"), Cell::Empty, Cell::Empty, Cell::Num(12.0)],
+        ];
+        let tab = grid_to_table(&g).unwrap();
+        assert_eq!(tab.headers, ["Zeit", "U", "I"]);
+        assert_eq!(tab.columns[2][2], 9.0);
     }
 }

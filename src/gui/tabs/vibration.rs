@@ -150,7 +150,9 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
 }
 
 fn velocity_channel(app: &mut App) {
-    let Some(file) = app.state.active else { return };
+    let Some(revision) = app.state.active_data().map(|d| d.revision.clone()) else {
+        return;
+    };
     let (f1, f2) = (app.state.p.f_low, app.state.p.f_high);
     let Some(s) = primary(app) else { return };
     app.spawn(format!("Geschwindigkeit aus {}", s.name), move || {
@@ -170,7 +172,11 @@ fn velocity_channel(app: &mut App) {
             x_unit: "s".into(),
             source_x_unit: "s".into(),
         };
-        Ok(Output::NewChannel { file, channel, result: None })
+        Ok(Output::NewChannel {
+            revision,
+            channel,
+            result: None,
+        })
     });
 }
 

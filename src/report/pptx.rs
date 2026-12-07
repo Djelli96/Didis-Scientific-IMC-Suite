@@ -223,11 +223,16 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
             let sec = &data.sections[i];
             let st = section_title(sec);
             // Ergebnisfolie: Kernaussagen links, erste Kennwerttabelle rechts
-            let first = sec.tables.iter().find(|t| !t.rows.is_empty());
+            let first = sec
+                .tables
+                .iter()
+                .enumerate()
+                .find(|(_, t)| !t.rows.is_empty())
+                .filter(|(_, t)| t.rows.len() <= ROWS_PER_SLIDE && t.headers.len() <= 3);
             let mut body = String::new();
             let bullets: String = sec.summary.iter().take(6).map(|b| bullet(b, 1600)).collect();
             match first {
-                Some(t) if t.rows.len() <= ROWS_PER_SLIDE && t.headers.len() <= 3 => {
+                Some((_, t)) => {
                     let half = (SW - 2 * MARGIN) / 2;
                     if !bullets.is_empty() {
                         body.push_str(&text_box(10, "Kernaussagen", MARGIN, 1_250_000, half - 200_000, 4_800_000, &bullets, "t"));
@@ -236,13 +241,13 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
                         body.push_str(&table_frame(11, MARGIN, 1_250_000, SW - 2 * MARGIN, t, &t.rows));
                     }
                 }
-                _ => {
+                None => {
                     if !bullets.is_empty() {
                         body.push_str(&text_box(10, "Kernaussagen", MARGIN, 1_250_000, SW - 2 * MARGIN, 4_800_000, &bullets, "t"));
                     }
                 }
             }
-            let used_first = matches!(first, Some(t) if t.rows.len() <= ROWS_PER_SLIDE && t.headers.len() <= 3);
+            let used_first = first.map(|(i, _)| i);
             if !body.is_empty() {
                 let n = slides.len() + 1;
                 slides.push(Slide {
@@ -252,7 +257,7 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
             }
             // weitere Tabellen
             for (ti, t) in sec.tables.iter().enumerate().filter(|(_, t)| !t.rows.is_empty()) {
-                if ti == 0 && used_first {
+                if Some(ti) == used_first {
                     continue;
                 }
                 // Präsentation: nur die ersten Zeilen, vollständige Tabelle steht in PDF/Word/Excel
@@ -440,4 +445,27 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
 pub fn export(data: &ReportData, composed: &Composed, path: &Path) -> Result<()> {
     let bytes = render(data, composed)?;
     std::fs::write(path, bytes).with_context(|| format!("PowerPoint-Datei '{}' konnte nicht geschrieben werden", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::report::{AnalysisOutput, document::compose};
+
+    #[test]
+    fn leading_empty_table_does_not_duplicate_first_result_table() {
+        let mut section = AnalysisOutput::new("Analyse", "Ergebnisse", "");
+        section.tables.push(Table::new("Leer", &["Wert"]));
+        let mut result = Table::new("Kennwert", &["Wert"]);
+        result.push(vec!["Messwert".into()]);
+        section.tables.push(result);
+        let data = ReportData {
+            sections: vec![section],
+            ..ReportData::default()
+        };
+
+        let slides = build_slides(&data, &compose(&data).unwrap());
+        assert_eq!(slides.len(), 3); // Titel, Inhalt, Ergebnis
+        assert!(slides[2].xml.contains("<a:t>Messwert</a:t>"));
+    }
 }

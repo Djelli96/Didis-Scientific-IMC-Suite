@@ -2,6 +2,7 @@
 
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
@@ -15,9 +16,9 @@ use crate::report::AnalysisOutput;
 pub enum Output {
     Results(Vec<AnalysisOutput>),
     Loaded(Box<LoadedData>),
-    /// Neuer (gefilterter/berechneter) Kanal für die Datei `file`
+    /// Neuer Kanal für die Datenversion, aus der er berechnet wurde.
     NewChannel {
-        file: usize,
+        revision: Arc<()>,
         channel: Channel,
         result: Option<AnalysisOutput>,
     },

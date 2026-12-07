@@ -195,9 +195,11 @@ pub fn band_power(sig: &Signal, edges: &[f64]) -> AnalysisOutput {
     let total: f64 = p.psd.iter().skip(1).sum::<f64>() * df;
     let mut out = AnalysisOutput::new("Frequenzbereich", "Leistung in Frequenzbändern", sig.label());
     let mut t = Table::new("Frequenzbänder", &["Band", "RMS", "Leistungsanteil [%]"]);
-    let mut e: Vec<f64> = edges.iter().copied().filter(|f| *f > 0.0 && *f < sig.fs / 2.0).collect();
+    let nyquist = sig.fs / 2.0;
+    let mut e: Vec<f64> = edges.iter().copied().filter(|f| *f > 0.0 && *f < nyquist).collect();
+    e.sort_by(f64::total_cmp);
     e.insert(0, 0.0);
-    e.push(sig.fs / 2.0);
+    e.push(nyquist);
     e.dedup();
     let mut labels = Vec::new();
     let mut shares = Vec::new();
@@ -206,7 +208,7 @@ pub fn band_power(sig: &Signal, edges: &[f64]) -> AnalysisOutput {
             .freq
             .iter()
             .zip(&p.psd)
-            .filter(|(f, _)| **f > 0.0 && **f >= w[0] && **f < w[1])
+            .filter(|(f, _)| **f > 0.0 && **f >= w[0] && (**f < w[1] || w[1] == nyquist))
             .map(|(_, v)| v * df)
             .sum();
         let label = format!("{}–{} Hz", fmt_num(w[0]), fmt_num(w[1]));
@@ -258,6 +260,30 @@ pub fn octave_spectrum(sig: &Signal, fraction: usize) -> AnalysisOutput {
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    fn band_power_partitions_all_non_dc_bins_including_nyquist() {
+        let sig = Signal {
+            name: "Nyquist".into(),
+            unit: "V".into(),
+            values: (0..256).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 }).collect(),
+            fs: 256.0,
+            t0: 0.0,
+            processing: None,
+        };
+        let out = band_power(&sig, &[100.0, 20.0, 100.0]);
+        let rows = &out.tables[0].rows;
+        assert_eq!(rows.len(), 3);
+        let shares: Vec<f64> = rows
+            .iter()
+            .map(|row| match &row[2] {
+                Value::Num(value) => *value,
+                _ => panic!("expected a numeric power share"),
+            })
+            .collect();
+        assert!((shares.iter().sum::<f64>() - 100.0).abs() < 1e-10);
+        assert!(shares[2] > 99.9);
+    }
 
     #[test]
     fn hann_amplitude_correct_and_refined_frequency() {

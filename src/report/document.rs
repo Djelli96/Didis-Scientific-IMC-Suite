@@ -131,12 +131,13 @@ pub fn truncate_table(t: &Table, max: usize) -> Table {
 /// Rendert alle Diagramme (parallel) und erzeugt die Blockfolge.
 pub fn compose(data: &ReportData) -> Result<Composed> {
     let (w, h) = data.options.image_size;
+    let chapters = chapters(data);
     // Diagramme parallel rendern – bei vielen Abschnitten deutlich schneller
     let specs: Vec<(usize, &PlotSpec)> = if data.options.include_plots {
-        data.sections
+        chapters
             .iter()
-            .enumerate()
-            .flat_map(|(i, s)| s.plots.iter().map(move |p| (i, p)))
+            .flat_map(|(_, sections)| sections)
+            .flat_map(|&i| data.sections[i].plots.iter().map(move |p| (i, p)))
             .collect()
     } else {
         vec![]
@@ -176,7 +177,7 @@ pub fn compose(data: &ReportData) -> Result<Composed> {
             blocks.push(Block::Table(truncate_table(t, data.options.max_table_rows)));
         }
     }
-    for (name, idx) in chapters(data) {
+    for (name, idx) in chapters {
         chapter_no += 1;
         blocks.push(Block::Heading(1, format!("{chapter_no} {name}")));
         for (k, i) in idx.iter().enumerate() {
@@ -222,4 +223,40 @@ pub fn xml_escape(s: &str) -> String {
         }
     }
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn figures_are_numbered_in_chapter_order() {
+        let sections = [("A", "A1"), ("B", "B1"), ("A", "A2")]
+            .into_iter()
+            .map(|(chapter, title)| {
+                let mut section = AnalysisOutput::new(chapter, title, "");
+                section.plots.push(PlotSpec::xy(title, "", "", vec![]));
+                section
+            })
+            .collect();
+        let report = ReportData {
+            sections,
+            options: ReportOptions {
+                image_size: (640, 480),
+                ..ReportOptions::default()
+            },
+            ..ReportData::default()
+        };
+        let composed = compose(&report).unwrap();
+        let captions: Vec<_> = composed
+            .blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Figure(i) => Some(composed.figures[*i].caption.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(captions, ["Abbildung 1: A1", "Abbildung 2: A2", "Abbildung 3: B1"]);
+        assert_eq!(composed.section_figures, [vec![0], vec![2], vec![1]]);
+    }
 }

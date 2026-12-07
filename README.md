@@ -1,4 +1,4 @@
-[Demo_Bericht.pptx](https://github.com/user-attachments/files/35957922/Demo_Bericht.pptx)# Didi's Scientific IMC Suite
+# Didi's Scientific IMC Suite
 
 Desktop-Anwendung zur Auswertung von Messdaten aus imc-Messsystemen, geschrieben in Rust.
 Sie liest imc-RAW-Dateien direkt, rechnet sie in physikalische Werte mit richtiger Zeitachse um
@@ -38,19 +38,34 @@ passenden Einheiten.
 - PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx mit Diagrammen) und Text
 - Mit Deckblatt, Inhaltsverzeichnis, Tabellen und Diagrammen
 - Microsoft Office wird nicht benötigt
-  
-#Beispielbericht
+
+## Beispielbericht
 <img width="900" height="1273" alt="Beispielbericht" src="https://github.com/user-attachments/assets/71c8024e-73ea-4cce-9330-9549fdcdbdc1" />
 
-#Suite
+## Suite
 <img width="1480" height="940" alt="Didis Suite 1" src="https://github.com/user-attachments/assets/ad2151ba-734b-4c13-8c0c-97e99de88dcc" />
 
-#Demo Reports 
-[Up[Demo_Bericht.txt](https://github.com/user-attachments/files/35957923/Demo_Bericht.txt)[Demo_Bericht.pdf](https://github.com/user-attachments/files/35957928/Demo_Bericht.pdf)
-[Demo_Bericht.docx](https://github.com/user-attachments/files/35957927/Demo_Bericht.docx)
-[Demo_Messdaten.xlsx](https://github.com/user-attachments/files/35957926/Demo_Messdaten.xlsx)
-[Demo_Bericht.xlsx](https://github.com/user-attachments/files/35957924/Demo_Bericht.xlsx)
-loading Demo_Bericht.pptx…]()
+## Demo-Downloads
+
+- [PDF](https://github.com/user-attachments/files/35957928/Demo_Bericht.pdf)
+- [Word](https://github.com/user-attachments/files/35957927/Demo_Bericht.docx)
+- [PowerPoint](https://github.com/user-attachments/files/35957922/Demo_Bericht.pptx)
+- [Excel-Bericht](https://github.com/user-attachments/files/35957924/Demo_Bericht.xlsx)
+- [Excel-Messdaten](https://github.com/user-attachments/files/35957926/Demo_Messdaten.xlsx)
+- [Text](https://github.com/user-attachments/files/35957923/Demo_Bericht.txt)
+
+## Windows-Installer
+
+Den Installer für Windows x64 gibt es unter [GitHub Releases: 0.5.9](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/tag/v0.5.9).
+Für die Installation ist kein Rust nötig.
+
+Installer selbst bauen (Windows, Rust MSVC-Toolchain und WiX 6):
+
+```powershell
+powershell -NoProfile -File installer/build.ps1
+```
+
+Die MSI-Datei landet in `target/installer`.
 
 
 ## Starten
@@ -66,6 +81,10 @@ cargo test --lib                                      # Tests
 
 In der Oberfläche erzeugt „🧪 Beispieldatei“ eine Demo-Messung (Wälzlager, Netz, DMS, Temperatur)
 als imc-RAW, mit der sich alle Register ausprobieren lassen.
+
+Unter Windows verwendet die Oberfläche standardmäßig OpenGL. Falls der Grafiktreiber
+damit Probleme hat, lässt sich die Anwendung mit der Umgebungsvariable
+`SUITE_RENDERER=wgpu` alternativ mit Wgpu starten.
 
 ## Aufbau
 

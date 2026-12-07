@@ -275,17 +275,22 @@ pub enum SpeedSource<'a> {
 /// Ordnungsspektrum. Bei Tacho: winkelsynchrones Resampling (Order Tracking), damit
 /// Ordnungslinien auch bei schwankender Drehzahl scharf bleiben.
 pub fn order_analysis(sig: &Signal, speed: SpeedSource, max_order: f64) -> Result<AnalysisOutput> {
-    ensure!(max_order > 0.0, "Maximale Ordnung muss > 0 sein");
+    ensure!(sig.values.len() >= 4, "Zu wenige Werte für eine Ordnungsanalyse");
+    ensure!(max_order.is_finite() && max_order > 0.0, "Maximale Ordnung muss endlich und > 0 sein");
     let u = sig.unit.as_str();
     let (orders, amp, mean_rpm, method) = match speed {
         SpeedSource::Constant(rpm) => {
-            ensure!(rpm > 0.0, "Drehzahl muss > 0 sein");
+            ensure!(rpm.is_finite() && rpm > 0.0, "Drehzahl muss endlich und > 0 sein");
             let fr = rpm / 60.0;
             let sp = frequency::spectrum(&sig.values, sig.fs, Window::FlatTop, 0);
             let o: Vec<f64> = sp.freq.iter().map(|f| f / fr).collect();
             (o, sp.amp, rpm, "konstante Drehzahl (Frequenz / Drehfrequenz)".to_string())
         }
         SpeedSource::Tacho { values, pulses_per_rev, level } => {
+            ensure!(
+                pulses_per_rev.is_finite() && pulses_per_rev > 0.0,
+                "Impulse pro Umdrehung müssen endlich und > 0 sein"
+            );
             let n = values.len().min(sig.values.len());
             let (lo, hi) = dsp::min_max(&values[..n]);
             ensure!(hi > lo, "Tachokanal ist konstant");
@@ -321,7 +326,11 @@ pub fn order_analysis(sig: &Signal, speed: SpeedSource, max_order: f64) -> Resul
             )
         }
     };
-    let keep = orders.iter().take_while(|o| **o <= max_order).count().max(2);
+    let keep = orders.iter().take_while(|o| **o <= max_order).count();
+    ensure!(
+        keep >= 2,
+        "Keine positive Ordnung bis {max_order} auflösbar: Messsignal zu kurz oder maximale Ordnung zu klein"
+    );
     let orders = orders[..keep].to_vec();
     let amp = amp[..keep].to_vec();
     let mut out = AnalysisOutput::new("Schwingungsanalyse", "Ordnungsanalyse", sig.label());
@@ -439,6 +448,22 @@ mod tests {
         let f = g.frequencies(1.0);
         assert!((f.bpfo - 3.585).abs() < 0.01, "{}", f.bpfo);
         assert!((f.bpfi - 5.415).abs() < 0.01, "{}", f.bpfi);
+    }
+
+    #[test]
+    fn constant_speed_order_analysis_rejects_insufficient_samples_or_resolution() {
+        let mut sig = Signal {
+            name: "a".into(),
+            unit: "g".into(),
+            values: vec![1.0, 0.0, -1.0],
+            fs: 1000.0,
+            t0: 0.0,
+            processing: None,
+        };
+        assert!(order_analysis(&sig, SpeedSource::Constant(600.0), 10.0).is_err());
+        sig.values.push(0.0);
+        assert!(order_analysis(&sig, SpeedSource::Constant(600.0), 10.0).is_err());
+        assert!(order_analysis(&sig, SpeedSource::Constant(600.0), 50.0).is_ok());
     }
 
     #[test]

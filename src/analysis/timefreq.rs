@@ -31,7 +31,8 @@ fn to_db(z: &mut [Vec<f64>]) {
 }
 
 pub fn spectrogram(sig: &Signal, nperseg: usize, overlap_pct: f64) -> AnalysisOutput {
-    let nov = ((nperseg as f64) * overlap_pct / 100.0) as usize;
+    let nperseg = spectral::segment_length(sig.values.len(), nperseg);
+    let nov = (((nperseg as f64) * overlap_pct / 100.0) as usize).min(nperseg - 1);
     let tf = spectral::spectrogram(&sig.values, sig.fs, nperseg, nov);
     let mut z = tf.values.clone();
     to_db(&mut z);
@@ -41,7 +42,7 @@ pub fn spectrogram(sig: &Signal, nperseg: usize, overlap_pct: f64) -> AnalysisOu
         "Parameter",
         vec![
             ("Segmentlänge", nperseg.into(), "Werte"),
-            ("Überlappung", Value::Num(overlap_pct), "%"),
+            ("Überlappung", Value::Num(100.0 * nov as f64 / nperseg as f64), "%"),
             ("Zeitschritte", tf.time.len().into(), ""),
             ("Frequenzauflösung", Value::Num(sig.fs / nperseg as f64), "Hz"),
         ],
@@ -60,6 +61,7 @@ pub fn spectrogram(sig: &Signal, nperseg: usize, overlap_pct: f64) -> AnalysisOu
 }
 
 pub fn stft(sig: &Signal, nperseg: usize) -> AnalysisOutput {
+    let nperseg = spectral::segment_length(sig.values.len(), nperseg);
     let tf = spectral::stft(&sig.values, sig.fs, nperseg, nperseg / 2);
     let (t, z) = reduce_cols(&tf.values, &tf.time, 600);
     let mut out = AnalysisOutput::new("Zeit-Frequenz", "Kurzzeit-Fourier-Transformation (STFT)", sig.label());
@@ -101,9 +103,10 @@ pub fn wavelet(sig: &Signal) -> AnalysisOutput {
 
 /// Wasserfall: Spektren über der Zeit als versetzte Linien (pseudo-3D).
 pub fn waterfall(sig: &Signal, nperseg: usize, n_lines: usize) -> AnalysisOutput {
+    let nperseg = spectral::segment_length(sig.values.len(), nperseg);
     let tf = spectral::stft(&sig.values, sig.fs, nperseg, nperseg / 2);
     let nt = tf.time.len();
-    let step = (nt / n_lines.max(1)).max(1);
+    let step = nt.div_ceil(n_lines.max(1)).max(1);
     let max = tf.values.iter().flatten().copied().fold(0.0f64, f64::max).max(1e-300);
     let mut series = Vec::new();
     for (k, ti) in (0..nt).step_by(step).enumerate() {
@@ -121,4 +124,30 @@ pub fn waterfall(sig: &Signal, nperseg: usize, n_lines: usize) -> AnalysisOutput
         series,
     ));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_signal_uses_actual_segment_length_before_calculating_overlap() {
+        let sig = Signal {
+            name: "Kurz".into(),
+            unit: "V".into(),
+            values: vec![0.0; 100],
+            fs: 1000.0,
+            t0: 0.0,
+            processing: None,
+        };
+        let sp = spectrogram(&sig, 1024, 50.0);
+        let rows = &sp.tables[0].rows;
+        assert!(matches!(rows[0][1], Value::Int(100)));
+        assert!(matches!(rows[1][1], Value::Num(50.0)));
+        assert!(matches!(rows[3][1], Value::Num(10.0)));
+        let PlotSpec::Heatmap { x, .. } = &stft(&sig, 1024).plots[0] else {
+            panic!("expected an STFT heatmap");
+        };
+        assert_eq!(x, &[0.0, 0.05, 0.1]);
+    }
 }

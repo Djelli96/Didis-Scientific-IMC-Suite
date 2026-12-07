@@ -39,15 +39,43 @@ impl Signal {
             .or(ch.sample_rate())
             .ok_or_else(|| anyhow::anyhow!("Kanal '{}': Abtastrate unbekannt – bitte in der Kopfzeile manuell setzen", ch.name))?;
         anyhow::ensure!(fs.is_finite() && fs > 0.0, "Ungültige Abtastrate {fs}");
-        let values: Vec<f64> = ch.values.iter().copied().filter(|v| v.is_finite()).collect();
-        anyhow::ensure!(values.len() >= 2, "Kanal '{}' enthält zu wenige gültige Werte", ch.name);
+        let valid = |v: &f64| v.is_finite();
+        let first = ch.values.iter().position(valid).unwrap_or(ch.len());
+        let last = ch.values.iter().rposition(valid).unwrap_or(0);
+        anyhow::ensure!(last > first, "Kanal '{}' enthält zu wenige gültige Werte", ch.name);
+        let t0 = if fs_override.is_some() {
+            ch.x_at(0) + first as f64 / fs
+        } else {
+            ch.x_at(first)
+        };
+        anyhow::ensure!(
+            t0.is_finite() && (t0 + (last - first) as f64 / fs).is_finite(),
+            "Kanal '{}' hat keine gültige Zeitachse",
+            ch.name
+        );
+
+        // Randlücken abschneiden, innere Lücken überbrücken statt die Zeitachse zu stauchen.
+        let samples = &ch.values[first..=last];
+        let mut values = samples.to_vec();
+        let mut previous = 0;
+        let mut filled = 0;
+        for (next, &end) in samples.iter().enumerate().skip(1).filter(|(_, v)| v.is_finite()) {
+            let span = next - previous;
+            let start = samples[previous];
+            for (offset, sample) in values[previous + 1..next].iter_mut().enumerate() {
+                let weight = (offset + 1) as f64 / span as f64;
+                *sample = start * (1.0 - weight) + end * weight;
+            }
+            filled += span - 1;
+            previous = next;
+        }
         Ok(Self {
             name: ch.name.clone(),
             unit: ch.unit.clone(),
             values,
             fs,
-            t0: ch.x_at(0),
-            processing: None,
+            t0,
+            processing: (filled > 0).then(|| format!("{filled} Lückenwerte linear interpoliert")),
         })
     }
 
@@ -88,4 +116,33 @@ impl Signal {
 pub fn time_series_plot(sig: &Signal, max_points: usize) -> crate::report::Series {
     let (x, y) = crate::dsp::decimate_minmax(&sig.time(), &sig.values, max_points);
     crate::report::Series::line(sig.label(), x, y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::XAxis;
+
+    #[test]
+    fn signal_preparation_keeps_timestamps_across_missing_values() {
+        let channel = Channel {
+            name: "Spannung".into(),
+            unit: "V".into(),
+            comment: String::new(),
+            values: vec![f64::NAN, 1.0, f64::NAN, f64::NAN, 4.0, f64::INFINITY],
+            x: XAxis::Uniform { dx: 0.25, x0: 2.0 },
+            x_is_time: true,
+            x_unit: "s".into(),
+            source_x_unit: "s".into(),
+        };
+        let sig = Signal::from_channel(&channel, None).unwrap();
+        assert_eq!(sig.time(), [2.25, 2.5, 2.75, 3.0]);
+        for (actual, expected) in sig.values.iter().zip([1.0, 2.0, 3.0, 4.0]) {
+            assert!((actual - expected).abs() < 1e-12);
+        }
+        assert_eq!(sig.processing.as_deref(), Some("2 Lückenwerte linear interpoliert"));
+
+        let overridden = Signal::from_channel(&channel, Some(2.0)).unwrap();
+        assert_eq!(overridden.time(), [2.5, 3.0, 3.5, 4.0]);
+    }
 }

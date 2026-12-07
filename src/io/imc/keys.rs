@@ -80,21 +80,23 @@ pub fn tokenize(buf: &[u8]) -> Result<(Vec<RawKey<'_>>, Vec<String>)> {
             bail!("Ungültiger Key-Kopf an Position {pos}");
         }
         let mut p = pos + 4;
-        let version = read_int(buf, &mut p).map_err(|e| anyhow::anyhow!("Key {} @ {offset}: Version: {e}", show(&name)))?;
-        let length = read_int(buf, &mut p).map_err(|e| anyhow::anyhow!("Key {} @ {offset}: Länge: {e}", show(&name)))? as usize;
+        let version = read_int(buf, &mut p)
+            .and_then(|version| Ok(u32::try_from(version)?))
+            .map_err(|e| anyhow::anyhow!("Key {} @ {offset}: Version: {e}", show(&name)))?;
+        let length = read_int(buf, &mut p).map_err(|e| anyhow::anyhow!("Key {} @ {offset}: Länge: {e}", show(&name)))?;
         let content_offset = p;
-        let mut end = content_offset + length;
-        if end > buf.len() {
+        let available = buf.len() - content_offset;
+        if length > available as u64 {
             warnings.push(format!(
                 "Key {} @ {offset}: Länge {length} überschreitet das Dateiende – Datei unvollständig, gekürzt.",
                 show(&name)
             ));
-            end = buf.len();
         }
+        let end = content_offset + length.min(available as u64) as usize;
         let content = &buf[content_offset..end];
         keys.push(RawKey {
             name,
-            version: version as u32,
+            version,
             offset,
             content_offset,
             content,
@@ -160,5 +162,12 @@ mod tests {
     fn detects_imc() {
         assert!(looks_like_imc(b"  |CF,2,1,1;"));
         assert!(!looks_like_imc(b"Zeit;Wert\n"));
+    }
+
+    #[test]
+    fn oversized_length_is_truncated_to_available_bytes() {
+        let (keys, warnings) = tokenize(b"|CF,2,18446744073709551615,1").unwrap();
+        assert_eq!(keys[0].content, b"1");
+        assert_eq!(warnings.len(), 1);
     }
 }

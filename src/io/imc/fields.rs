@@ -52,6 +52,11 @@ impl<'a> Fields<'a> {
         u64::try_from(v).map_err(|_| anyhow!("{key}: negativer Wert {v}"))
     }
 
+    pub fn usize(&mut self) -> Result<usize> {
+        let value = self.uint()?;
+        usize::try_from(value).map_err(|_| anyhow!("{}: Wert {value} zu groß", self.key))
+    }
+
     pub fn float(&mut self) -> Result<f64> {
         let key = self.key;
         let s = self.text_field()?;
@@ -66,14 +71,14 @@ impl<'a> Fields<'a> {
     /// Längenpräfixierter Text: `<länge>,<bytes>`; danach folgt ggf. ein Komma.
     pub fn sized_text(&mut self) -> Result<String> {
         let key = self.key;
-        let len = self.uint()? as usize;
+        let len = self.usize()?;
         let start = self.pos;
-        let end = start + len;
-        if end > self.data.len() {
-            bail!("{key}: Textlänge {len} überschreitet den Key-Inhalt");
-        }
-        let bytes = &self.data[start..end];
-        self.pos = end;
+        let bytes = self
+            .data
+            .get(start..)
+            .and_then(|remaining| remaining.get(..len))
+            .ok_or_else(|| anyhow!("{key}: Textlänge {len} überschreitet den Key-Inhalt"))?;
+        self.pos = start + len;
         if self.pos < self.data.len() && self.data[self.pos] == b',' {
             self.pos += 1;
         }
@@ -99,7 +104,7 @@ impl<'a> Fields<'a> {
     }
 
     pub fn skip_bytes(&mut self, n: usize) {
-        self.pos = (self.pos + n).min(self.data.len());
+        self.pos = self.pos.saturating_add(n).min(self.data.len());
         if self.pos < self.data.len() && self.data[self.pos] == b',' {
             self.pos += 1;
         }

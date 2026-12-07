@@ -18,6 +18,7 @@ fn parse_edges(s: &str) -> anyhow::Result<Vec<f64>> {
             .replace(',', ".")
             .parse()
             .map_err(|_| anyhow::anyhow!("Bandgrenze „{part}“ ist keine Zahl"))?;
+        anyhow::ensure!(x.is_finite() && x >= 0.0, "Bandgrenze „{part}“ muss endlich und nicht negativ sein");
         v.push(x);
     }
     anyhow::ensure!(v.len() >= 2, "Mindestens zwei Bandgrenzen angeben, getrennt durch Semikolon");
@@ -137,5 +138,7 @@ mod tests {
         assert_eq!(parse_edges("0; 10,5; 100").unwrap(), vec![0.0, 10.5, 100.0]);
         assert!(parse_edges("10; 5").is_err());
         assert!(parse_edges("abc; 5").is_err());
+        assert!(parse_edges("0; inf").is_err());
+        assert!(parse_edges("-1; 5").is_err());
     }
 }

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Didi's Scientific IMC Suite"
+           Manufacturer="Djelli96"
+           Version="$(var.AppVersion)"
+           UpgradeCode="739EEC19-1C4D-4CB4-986D-7F85ADB1C6A5"
+           Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Didi's Scientific IMC Suite is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Djelli96/Didis-Scientific-IMC-Suite" />
+
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="Didi's Scientific IMC Suite">
+        <Component Id="Application" Guid="612BC9F4-7878-49F3-8A26-2BE55D855DAA">
+          <File Id="ScientificSuiteExe" Source="scientific_suite.exe" />
+          <Shortcut Id="ScientificSuiteShortcut"
+                    Directory="ProgramMenuFolder"
+                    Name="Didi's Scientific IMC Suite"
+                    Target="[#ScientificSuiteExe]"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Advertise="no" />
+          <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Application" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+        <Component Id="Diagnostics" Guid="546C0102-1DF6-4159-A5C1-FAEC9C27642E">
+          <File Source="imc-info.exe" />
+          <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Diagnostics" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+        <Component Id="Documentation" Guid="B3EDB504-D72E-4208-A5B9-D5089199EC43">
+          <File Source="README.md" />
+          <File Source="LICENSE" />
+          <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Documentation" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="ScientificSuite" Title="Didi's Scientific IMC Suite" Level="1">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="Diagnostics" />
+      <ComponentRef Id="Documentation" />
+    </Feature>
+  </Package>
+</Wix>

@@ -10,6 +10,7 @@
 mod app;
 mod plot_view;
 mod results;
+mod showcase;
 mod state;
 mod tabs;
 mod worker;
@@ -51,6 +52,13 @@ fn icon() -> egui::IconData {
 
 pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
+        #[cfg(windows)]
+        renderer: if std::env::var("SUITE_RENDERER").as_deref() == Ok("wgpu") {
+            eframe::Renderer::Wgpu
+        } else {
+            // Umgeht Darstellungsflackern beim Neuzeichnen der Wgpu-Oberfläche unter Windows.
+            eframe::Renderer::Glow
+        },
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_NAME)
             .with_inner_size([1480.0, 940.0])

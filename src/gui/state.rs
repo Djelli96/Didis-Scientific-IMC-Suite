@@ -13,6 +13,8 @@ use crate::report::{AnalysisOutput, document::ReportMeta};
 
 pub struct LoadedData {
     pub ds: Arc<Dataset>,
+    /// Bleibt beim Anhängen von Kanälen stabil; wechselt beim Neuaufbau der Daten.
+    pub revision: Arc<()>,
     pub reports: Vec<ChannelReport>,
     /// Bei CSV/Excel: Rohtabelle, damit die Zeitspalte neu gewählt werden kann
     pub table: Option<RawTable>,
@@ -198,13 +200,15 @@ pub struct AppState {
     pub fs_override_on: bool,
     pub fs_override: f64,
     pub tab: Tab,
-    pub results: Vec<AnalysisOutput>,
+    pub results: Vec<Arc<AnalysisOutput>>,
     /// Zähler, damit Diagramm-IDs/Texturen bei neuen Ergebnissen erneuert werden
     pub result_generation: u64,
-    pub report: Vec<AnalysisOutput>,
+    pub report: Vec<Arc<AnalysisOutput>>,
     pub meta: ReportMeta,
     pub include_sources: bool,
     pub include_plots: bool,
+    /// Tabellen in der Ergebnisanzeige eingeklappt (Screenshot-Modus)
+    pub compact_results: bool,
     pub log: Vec<LogLine>,
     pub p: Params,
 }
@@ -230,6 +234,7 @@ impl Default for AppState {
             },
             include_sources: true,
             include_plots: true,
+            compact_results: false,
             log: vec![],
             p: Params::default(),
         }
@@ -250,6 +255,30 @@ impl AppState {
 
     pub fn active_data(&self) -> Option<&LoadedData> {
         self.active.and_then(|i| self.files.get(i))
+    }
+
+    pub fn close_file(&mut self, index: usize) {
+        self.files.remove(index);
+        self.active = match self.active {
+            Some(active) if active == index => {
+                self.primary = 0;
+                self.secondary = 1;
+                self.checked.clear();
+                self.files.len().checked_sub(1).map(|last| index.min(last))
+            }
+            Some(active) if active > index => Some(active - 1),
+            active => active,
+        };
+        self.sync_selection();
+    }
+
+    pub fn append_channel(&mut self, revision: &Arc<()>, channel: crate::data::Channel) -> bool {
+        let Some(data) = self.files.iter_mut().find(|data| Arc::ptr_eq(&data.revision, revision)) else {
+            return false;
+        };
+        Arc::make_mut(&mut data.ds).channels.push(channel);
+        self.sync_selection();
+        true
     }
 
     pub fn dataset(&self) -> Option<Arc<Dataset>> {
@@ -302,7 +331,63 @@ impl AppState {
     }
 
     pub fn set_results(&mut self, r: Vec<AnalysisOutput>) {
-        self.results = r;
+        self.results = r.into_iter().map(Arc::new).collect();
         self.result_generation += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::{Channel, XAxis};
+
+    fn file_with_channel(name: &str) -> LoadedData {
+        LoadedData {
+            ds: Arc::new(Dataset {
+                channels: vec![Channel {
+                    name: name.into(),
+                    unit: "V".into(),
+                    comment: String::new(),
+                    values: vec![0.0, 1.0],
+                    x: XAxis::Uniform { dx: 1.0, x0: 0.0 },
+                    x_is_time: true,
+                    x_unit: "s".into(),
+                    source_x_unit: "s".into(),
+                }],
+                ..Default::default()
+            }),
+            revision: Arc::new(()),
+            reports: vec![],
+            table: None,
+            table_cfg: Default::default(),
+        }
+    }
+
+    #[test]
+    fn pending_channel_targets_the_original_data_revision() {
+        let mut state = AppState {
+            files: vec![file_with_channel("A"), file_with_channel("B"), file_with_channel("C")],
+            active: Some(1),
+            checked: vec![true],
+            ..Default::default()
+        };
+        let revision = state.files[1].revision.clone();
+        let channel = state.files[1].ds.channels[0].clone();
+
+        state.close_file(0);
+        assert_eq!(state.active, Some(0));
+        assert_eq!(state.checked, vec![true]);
+        assert!(state.append_channel(&revision, channel.clone()));
+        assert!(state.append_channel(&revision, channel.clone()));
+        assert_eq!(state.files[0].ds.channels.len(), 3);
+        assert_eq!(state.files[1].ds.channels.len(), 1);
+
+        state.files[0].revision = Arc::new(());
+        assert!(!state.append_channel(&revision, channel.clone()));
+        let revision = state.files[0].revision.clone();
+        state.close_file(0);
+        assert!(!state.append_channel(&revision, channel));
+        assert_eq!(state.channel_names(), vec!["C"]);
+        assert_eq!(state.checked, vec![false]);
     }
 }

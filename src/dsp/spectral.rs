@@ -11,6 +11,10 @@ pub struct Psd {
     pub nperseg: usize,
 }
 
+pub(crate) fn segment_length(samples: usize, requested: usize) -> usize {
+    requested.min(samples).max(4)
+}
+
 /// Welch-Verfahren: Segmente mit 50 % Überlappung, Mittelwert je Segment entfernt,
 /// einseitige Dichte (Einheit²/Hz). `nperseg` wird bei kurzen Signalen verkleinert.
 pub fn welch(x: &[f64], fs: f64, nperseg: usize, window: Window) -> Psd {
@@ -18,7 +22,7 @@ pub fn welch(x: &[f64], fs: f64, nperseg: usize, window: Window) -> Psd {
     if n < 4 {
         return Psd::default();
     }
-    let nperseg = nperseg.min(n).max(4);
+    let nperseg = segment_length(n, nperseg);
     let step = (nperseg / 2).max(1);
     let w = window.coefficients(nperseg);
     let scale = 1.0 / (fs * w.iter().map(|v| v * v).sum::<f64>());
@@ -60,7 +64,7 @@ pub struct TimeFreq {
 /// Spektrogramm (Leistungsdichte je Segment), `noverlap` Werte Überlappung.
 pub fn spectrogram(x: &[f64], fs: f64, nperseg: usize, noverlap: usize) -> TimeFreq {
     let n = x.len();
-    let nperseg = nperseg.min(n).max(4);
+    let nperseg = segment_length(n, nperseg);
     let noverlap = noverlap.min(nperseg - 1);
     let step = nperseg - noverlap;
     let w = Window::Hann.coefficients(nperseg);
@@ -92,7 +96,10 @@ pub fn spectrogram(x: &[f64], fs: f64, nperseg: usize, noverlap: usize) -> TimeF
 /// Kurzzeit-Fourier-Transformation (Betrag, Skalierung „spectrum“ = Amplitude),
 /// mit Null-Auffüllung an den Rändern wie `scipy.signal.stft(boundary="zeros")`.
 pub fn stft(x: &[f64], fs: f64, nperseg: usize, noverlap: usize) -> TimeFreq {
-    let nperseg = nperseg.min(x.len().max(4)).max(4);
+    if x.is_empty() {
+        return TimeFreq::default();
+    }
+    let nperseg = segment_length(x.len(), nperseg);
     let noverlap = noverlap.min(nperseg - 1);
     let half = nperseg / 2;
     let mut padded = vec![0.0; half];

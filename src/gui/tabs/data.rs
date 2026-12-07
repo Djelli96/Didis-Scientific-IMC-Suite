@@ -21,8 +21,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         return;
     };
     egui::ScrollArea::vertical().id_salt("data-scroll").auto_shrink([false, false]).show(ui, |ui| {
-        let d = &app.state.files[active];
-        let ds = d.ds.clone();
+        let ds = app.state.files[active].ds.clone();
         ui.heading(ds.source.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Format: {}", ds.format)).weak());
@@ -35,62 +34,69 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         });
 
         // Tabellenimport: Zeitspalte und -einheit wählbar
-        if let Some(table) = app.state.files[active].table.clone() {
+        let data = &mut app.state.files[active];
+        let rebuilt = data.table.as_ref().and_then(|table| {
             ui.add_space(6.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.strong("Zeitachse der Tabelle");
-                ui.weak("Hier liegt bei Text-/Excel-Dateien die häufigste Fehlerquelle: Zeitspalte und ihre Einheit (s oder ms) prüfen!");
-                let mut cfg_local = app.state.files[active].table_cfg.clone();
-                let cfg = &mut cfg_local;
-                let mut apply = false;
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Zeitspalte");
-                    let sel = cfg
-                        .time_column
-                        .and_then(|c| table.headers.get(c).cloned())
-                        .unwrap_or_else(|| "– keine (feste Abtastrate) –".into());
-                    egui::ComboBox::from_id_salt("timecol").selected_text(sel).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut cfg.time_column, None, "– keine (feste Abtastrate) –");
-                        for (i, h) in table.headers.iter().enumerate() {
-                            let u = table.units.get(i).filter(|u| !u.is_empty()).map(|u| format!(" [{u}]")).unwrap_or_default();
-                            ui.selectable_value(&mut cfg.time_column, Some(i), format!("{h}{u}"));
-                        }
-                    });
-                    if cfg.time_column.is_some() {
-                        ui.label("Einheit der Zeitspalte");
-                        let cur = TIME_UNITS
-                            .iter()
-                            .find(|(_, f)| (*f - cfg.time_unit_seconds).abs() < 1e-15)
-                            .map(|u| u.0)
-                            .unwrap_or("?");
-                        egui::ComboBox::from_id_salt("timeunit").selected_text(cur).show_ui(ui, |ui| {
-                            for (n, f) in TIME_UNITS {
-                                ui.selectable_value(&mut cfg.time_unit_seconds, f, n);
+            egui::Frame::group(ui.style())
+                .show(ui, |ui| {
+                    ui.strong("Zeitachse der Tabelle");
+                    ui.weak("Hier liegt bei Text-/Excel-Dateien die häufigste Fehlerquelle: Zeitspalte und ihre Einheit (s oder ms) prüfen!");
+                    let cfg = &mut data.table_cfg;
+                    let mut apply = false;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Zeitspalte");
+                        let sel = cfg
+                            .time_column
+                            .and_then(|c| table.headers.get(c).cloned())
+                            .unwrap_or_else(|| "– keine (feste Abtastrate) –".into());
+                        egui::ComboBox::from_id_salt("timecol").selected_text(sel).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut cfg.time_column, None, "– keine (feste Abtastrate) –");
+                            for (i, h) in table.headers.iter().enumerate() {
+                                let u = table.units.get(i).filter(|u| !u.is_empty()).map(|u| format!(" [{u}]")).unwrap_or_default();
+                                ui.selectable_value(&mut cfg.time_column, Some(i), format!("{h}{u}"));
                             }
                         });
-                    } else {
-                        ui.label("Abtastrate");
-                        ui.add(egui::DragValue::new(&mut cfg.fallback_rate).range(0.001..=1e9).speed(10.0));
-                        ui.label("Hz");
-                    }
-                    if ui.button("Übernehmen").clicked() {
-                        apply = true;
-                    }
-                });
-                app.state.files[active].table_cfg = cfg_local.clone();
-                if apply {
-                    match table.to_dataset(&cfg_local) {
-                        Ok(mut nds) => {
-                            nds.source = ds.source.clone();
-                            app.state.files[active].ds = Arc::new(nds);
-                            app.state.sync_selection();
-                            app.state.log(LogLevel::Info, "Zeitachse neu berechnet");
+                        if cfg.time_column.is_some() {
+                            ui.label("Einheit der Zeitspalte");
+                            let cur = TIME_UNITS
+                                .iter()
+                                .find(|(_, f)| (*f - cfg.time_unit_seconds).abs() < 1e-15)
+                                .map(|u| u.0)
+                                .unwrap_or("?");
+                            egui::ComboBox::from_id_salt("timeunit").selected_text(cur).show_ui(ui, |ui| {
+                                for (n, f) in TIME_UNITS {
+                                    ui.selectable_value(&mut cfg.time_unit_seconds, f, n);
+                                }
+                            });
+                        } else {
+                            ui.label("Abtastrate");
+                            ui.add(egui::DragValue::new(&mut cfg.fallback_rate).range(0.001..=1e9).speed(10.0));
+                            ui.label("Hz");
                         }
-                        Err(e) => app.state.log(LogLevel::Error, format!("{e:#}")),
-                    }
-                }
-            });
-        }
+                        if ui.button("Übernehmen").clicked() {
+                            apply = true;
+                        }
+                    });
+                    apply.then(|| table.to_dataset(cfg))
+                })
+                .inner
+        });
+        let ds = match rebuilt {
+            Some(Ok(mut rebuilt)) => {
+                rebuilt.source = ds.source.clone();
+                let ds = Arc::new(rebuilt);
+                data.ds = ds.clone();
+                data.revision = Arc::new(());
+                app.state.sync_selection();
+                app.state.log(LogLevel::Info, "Zeitachse neu berechnet");
+                ds
+            }
+            Some(Err(e)) => {
+                app.state.log(LogLevel::Error, format!("{e:#}"));
+                ds
+            }
+            None => ds,
+        };
 
         ui.add_space(6.0);
         ui.strong(format!("Kanäle ({})", ds.channels.len()));
@@ -102,7 +108,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     "Einheit",
                     "Werte",
                     "Abtastrate",
-                    "Dauer",
+                    "Dauer / x-Spanne",
                     "Start",
                     "Zeiteinheit (Datei)",
                     "dx (Datei)",
@@ -126,8 +132,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     ui.label(&ch.unit);
                     ui.label(ch.len().to_string());
                     ui.label(ch.sample_rate().map(|f| format!("{} Hz", fmt_num(f))).unwrap_or_else(|| "–".into()));
-                    ui.label(format!("{} s", fmt_num(ch.duration())));
-                    ui.label(format!("{} s", fmt_num(ch.x_at(0))));
+                    ui.label(format!("{} {}", fmt_num(ch.duration()), ch.x_unit));
+                    ui.label(format!("{} {}", fmt_num(ch.x_at(0)), ch.x_unit));
                     ui.label(if ch.source_x_unit.is_empty() {
                         "–".to_string()
                     } else {
@@ -184,18 +190,17 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     Ok(Output::Exported(p))
                 });
             }
-            let derived: Vec<usize> = ds
+            let has_derived = ds
                 .channels
                 .iter()
-                .enumerate()
-                .filter(|(_, c)| c.comment.starts_with("berechnet") || c.comment.starts_with("gefiltert"))
-                .map(|(i, _)| i)
-                .collect();
-            if !derived.is_empty() && ui.button("🗑 Berechnete Kanäle entfernen").clicked() {
-                let ds_mut = Arc::make_mut(&mut app.state.files[active].ds);
+                .any(|c| c.comment.starts_with("berechnet:") || c.comment.starts_with("gefiltert:"));
+            if has_derived && ui.button("🗑 Berechnete Kanäle entfernen").clicked() {
+                let data = &mut app.state.files[active];
+                data.revision = Arc::new(());
+                let ds_mut = Arc::make_mut(&mut data.ds);
                 ds_mut
                     .channels
-                    .retain(|c| !(c.comment.starts_with("berechnet") || c.comment.starts_with("gefiltert")));
+                    .retain(|c| !(c.comment.starts_with("berechnet:") || c.comment.starts_with("gefiltert:")));
                 app.state.sync_selection();
             }
         });

@@ -1,11 +1,13 @@
 //! Ergebnisanzeige: Kernaussagen, Tabellen (kopierbar für Excel) und Diagramme
-//! eines oder mehrerer [`AnalysisOutput`]s, mit Übernahme in den Bericht.
+//! einer oder mehrerer Auswertungen, mit Übernahme in den Bericht.
+
+use std::sync::Arc;
 
 use eframe::egui::{self, RichText};
 
 use super::plot_view::{self, Textures};
 use super::state::{AppState, LogLevel};
-use crate::report::{AnalysisOutput, Table, Value, document::section_title};
+use crate::report::{Table, Value, document::section_title};
 
 pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
     if state.results.is_empty() {
@@ -20,7 +22,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
         add_all = true;
     }
     for (k, r) in state.results.iter().enumerate() {
-        let in_report = state.report.iter().any(|x| same(x, r));
+        let in_report = state.report.iter().any(|x| Arc::ptr_eq(x, r));
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -41,7 +43,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
                 let title = if t.title.is_empty() { format!("Tabelle {}", i + 1) } else { t.title.clone() };
                 egui::CollapsingHeader::new(RichText::new(format!("{title} ({} Zeilen)", t.rows.len())).strong())
                     .id_salt(format!("g{generation}-r{k}-t{i}"))
-                    .default_open(i == 0 || t.rows.len() <= 12)
+                    .default_open(!state.compact_results && (i == 0 || t.rows.len() <= 12))
                     .show(ui, |ui| table_grid(ui, t, &format!("g{generation}-r{k}-grid{i}")));
             }
             for (i, p) in r.plots.iter().enumerate() {
@@ -53,7 +55,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
     }
     if add_all {
         add = (0..state.results.len())
-            .filter(|k| !state.report.iter().any(|x| same(x, &state.results[*k])))
+            .filter(|k| !state.report.iter().any(|x| Arc::ptr_eq(x, &state.results[*k])))
             .collect();
     }
     for k in add {
@@ -61,10 +63,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
         state.log(LogLevel::Info, format!("In Bericht übernommen: {}", section_title(&r)));
         state.report.push(r);
     }
-}
-
-fn same(a: &AnalysisOutput, b: &AnalysisOutput) -> bool {
-    a.title == b.title && a.channel == b.channel && a.summary == b.summary && a.tables.len() == b.tables.len()
 }
 
 pub fn table_grid(ui: &mut egui::Ui, t: &Table, id: &str) {

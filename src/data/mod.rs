@@ -45,7 +45,7 @@ impl Channel {
     /// Abtastintervall in Abszisseneinheit (Sekunden bei Zeitsignalen).
     pub fn dx(&self) -> Option<f64> {
         match &self.x {
-            XAxis::Uniform { dx, .. } => (*dx > 0.0).then_some(*dx),
+            XAxis::Uniform { dx, .. } => (dx.is_finite() && *dx > 0.0).then_some(*dx),
             XAxis::Explicit(x) => median_step(x),
         }
     }
@@ -142,55 +142,113 @@ pub fn median_step(x: &[f64]) -> Option<f64> {
     (m > 0.0).then_some(m)
 }
 
-/// Bringt zwei Kanäle auf ein gemeinsames, äquidistantes Zeitraster (das von `a`)
-/// über den überlappenden Zeitbereich. Notwendig für Kreuzkorrelation und
-/// Korrelationsmatrix, wenn Kanäle unterschiedlich lang sind, später starten oder
-/// unterschiedliche Abtastraten haben.
+/// Bringt zwei Kanäle auf das gemeinsame äquidistante Zeitraster über den überlappenden Zeitbereich.
 ///
 /// Rückgabe: `(werte_a, werte_b, abtastrate)`.
 pub fn align_pair(a: &Channel, b: &Channel) -> anyhow::Result<(Vec<f64>, Vec<f64>, f64)> {
-    let dx = a.dx().ok_or_else(|| anyhow::anyhow!("Kanal '{}' hat keine gültige Abtastung", a.name))?;
+    let (a, b, fs, _) = align_pair_with_time(a, b)?;
+    Ok((a, b, fs))
+}
+
+/// Wie [`align_pair`], zusätzlich mit dem Zeitpunkt der ersten gemeinsamen Stützstelle.
+pub(crate) fn align_pair_with_time(a: &Channel, b: &Channel) -> anyhow::Result<(Vec<f64>, Vec<f64>, f64, f64)> {
+    let overlap_error = || anyhow::anyhow!("Kanäle '{}' und '{}' überlappen sich nicht ausreichend", a.name, b.name);
     // Schneller Pfad: identisches äquidistantes Raster
     if let (XAxis::Uniform { dx: da, x0: xa }, XAxis::Uniform { dx: db, x0: xb }) = (&a.x, &b.x)
+        && da.is_finite()
+        && da.recip().is_finite()
+        && *da > 0.0
         && ((da - db) / da).abs() < 1e-9
     {
         let shift = (xb - xa) / da;
         if (shift - shift.round()).abs() < 1e-6 {
             let shift = shift.round() as i64;
-            let (sa, sb) = if shift >= 0 { (shift as usize, 0usize) } else { (0usize, (-shift) as usize) };
+            let (sa, sb) = if shift >= 0 {
+                (shift as usize, 0usize)
+            } else {
+                (0usize, shift.unsigned_abs() as usize)
+            };
             let n = a.len().saturating_sub(sa).min(b.len().saturating_sub(sb));
-            anyhow::ensure!(n >= 2, "Kanäle '{}' und '{}' überlappen zeitlich nicht", a.name, b.name);
-            return Ok((a.values[sa..sa + n].to_vec(), b.values[sb..sb + n].to_vec(), 1.0 / da));
+            if n < 2 {
+                return Err(overlap_error());
+            }
+            let (va, vb) = (&a.values[sa..sa + n], &b.values[sb..sb + n]);
+            if va.iter().chain(vb).all(|v| v.is_finite()) {
+                return Ok((va.to_vec(), vb.to_vec(), da.recip(), a.x_at(sa)));
+            }
         }
     }
-    // Allgemeiner Pfad: b linear auf das Raster von a interpolieren
-    let xa = a.x_values();
-    let xb = b.x_values();
-    let (bmin, bmax) = (xb.first().copied().unwrap_or(f64::NAN), xb.last().copied().unwrap_or(f64::NAN));
-    let mut va = Vec::new();
-    let mut vb = Vec::new();
-    let mut j = 0usize;
-    for (i, &t) in xa.iter().enumerate() {
-        if !(t >= bmin && t <= bmax) {
-            continue;
-        }
-        while j + 1 < xb.len() && xb[j + 1] < t {
-            j += 1;
-        }
-        let v = if j + 1 < xb.len() {
-            let (t0, t1) = (xb[j], xb[j + 1]);
-            let w = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
-            b.values[j] * (1.0 - w) + b.values[j + 1] * w
-        } else {
-            b.values[j]
-        };
-        if v.is_finite() && a.values[i].is_finite() {
-            va.push(a.values[i]);
-            vb.push(v);
+
+    let points_a = interpolation_points(a)?;
+    let points_b = interpolation_points(b)?;
+    let overlap_start = points_a[0].0.max(points_b[0].0);
+    let overlap_end = points_a.last().unwrap().0.min(points_b.last().unwrap().0);
+    if overlap_start >= overlap_end {
+        return Err(overlap_error());
+    }
+
+    let origin = a.x_at(0);
+    let dx = match a.x {
+        XAxis::Uniform { dx, .. } => dx,
+        // Gleiche Dauer und Stichprobenzahl wie die ursprüngliche unregelmäßige Achse.
+        XAxis::Explicit(_) => a.duration() / (a.len() - 1) as f64,
+    };
+    anyhow::ensure!(
+        dx.is_finite() && dx > 0.0 && dx.recip().is_finite(),
+        "Kanal '{}' hat keine gültige Abtastung",
+        a.name
+    );
+    let start = (((overlap_start - origin) / dx) - 1e-6).ceil() as usize;
+    let end = ((((overlap_end - origin) / dx) + 1e-6).floor() as usize).min(a.len() - 1);
+    if start >= end {
+        return Err(overlap_error());
+    }
+
+    let mut va = Vec::with_capacity(end - start + 1);
+    let mut vb = Vec::with_capacity(end - start + 1);
+    let (mut ia, mut ib) = (0, 0);
+    for i in start..=end {
+        let t = origin + i as f64 * dx;
+        va.push(interpolate_at(&points_a, &mut ia, t));
+        vb.push(interpolate_at(&points_b, &mut ib, t));
+    }
+    Ok((va, vb, dx.recip(), origin + start as f64 * dx))
+}
+
+fn interpolation_points(channel: &Channel) -> anyhow::Result<Vec<(f64, f64)>> {
+    if let XAxis::Explicit(x) = &channel.x {
+        anyhow::ensure!(
+            x.len() == channel.len(),
+            "Kanal '{}': Anzahl Stützstellen und Werte stimmt nicht überein",
+            channel.name
+        );
+    }
+    let mut points = Vec::new();
+    let mut previous = f64::NEG_INFINITY;
+    for (i, &v) in channel.values.iter().enumerate() {
+        let t = channel.x_at(i);
+        anyhow::ensure!(
+            t.is_finite() && t > previous,
+            "Kanal '{}': Zeitachse muss endlich und streng steigend sein",
+            channel.name
+        );
+        previous = t;
+        if v.is_finite() {
+            points.push((t, v));
         }
     }
-    anyhow::ensure!(va.len() >= 2, "Kanäle '{}' und '{}' überlappen zeitlich nicht", a.name, b.name);
-    Ok((va, vb, 1.0 / dx))
+    anyhow::ensure!(points.len() >= 2, "Kanal '{}' enthält zu wenige gültige Werte", channel.name);
+    Ok(points)
+}
+
+fn interpolate_at(points: &[(f64, f64)], index: &mut usize, t: f64) -> f64 {
+    while *index + 2 < points.len() && points[*index + 1].0 < t {
+        *index += 1;
+    }
+    let ((t0, a), (t1, b)) = (points[*index], points[*index + 1]);
+    // Der Faktor kann wegen der Rastertoleranz an den Rändern knapp außerhalb liegen.
+    let w = ((t - t0) / (t1 - t0)).clamp(0.0, 1.0);
+    a * (1.0 - w) + b * w
 }
 
 #[cfg(test)]
@@ -228,5 +286,27 @@ mod tests {
         let (_va, vb, _) = align_pair(&a, &b).unwrap();
         assert_eq!(vb.len(), 11);
         assert!((vb[1] - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn align_returns_first_actual_grid_point_and_interpolates_gaps() {
+        let a = ch("a", vec![0.0, 1.0, f64::NAN, 3.0, 4.0], 1.0, 0.0);
+        let b = ch("b", vec![10.0, 12.0, 14.0, 16.0], 1.0, 0.5);
+        let (va, vb, fs, t0) = align_pair_with_time(&a, &b).unwrap();
+        assert_eq!(va, [1.0, 2.0, 3.0]);
+        assert_eq!(vb, [11.0, 13.0, 15.0]);
+        assert_eq!(t0, 1.0);
+        assert_eq!(fs, 1.0);
+    }
+
+    #[test]
+    fn irregular_reference_is_interpolated_on_a_uniform_grid() {
+        let mut a = ch("a", vec![0.0, 1.5, 2.5, 3.0], 1.0, 0.0);
+        a.x = XAxis::Explicit(a.values.clone());
+        let b = ch("b", vec![0.0, 1.0, 2.0, 3.0], 1.0, 0.0);
+        let (va, vb, fs) = align_pair(&a, &b).unwrap();
+        assert_eq!(va, [0.0, 1.0, 2.0, 3.0]);
+        assert_eq!(va, vb);
+        assert_eq!(fs, 1.0);
     }
 }

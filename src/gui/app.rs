@@ -21,6 +21,7 @@ pub struct App {
     pub textures: Textures,
     pub ctx: egui::Context,
     show_log: bool,
+    pub(super) showcase: Option<super::showcase::Showcase>,
 }
 
 impl App {
@@ -38,6 +39,7 @@ impl App {
             textures: Textures::default(),
             ctx,
             show_log: false,
+            showcase: super::showcase::Showcase::from_env(),
         }
     }
 
@@ -71,15 +73,26 @@ impl App {
             let data = match io::load(&path)? {
                 Loaded::Dataset(ds, reports) => LoadedData {
                     ds: Arc::new(ds),
+                    revision: Arc::new(()),
                     reports,
                     table: None,
                     table_cfg: Default::default(),
                 },
                 Loaded::Table(t) => {
-                    let cfg = t.suggest_config();
-                    let ds = t.to_dataset(&cfg)?;
+                    let mut cfg = t.suggest_config();
+                    let ds = match t.to_dataset(&cfg) {
+                        Err(error) if cfg.time_column.is_some() => {
+                            cfg.time_column = None;
+                            let mut ds = t.to_dataset(&cfg).map_err(|_| error)?;
+                            ds.notes
+                                .push("Warnung: Die vorgeschlagene Zeitspalte ergab keine auswertbaren Kanäle. Bitte die Zeitachse prüfen.".into());
+                            ds
+                        }
+                        result => result?,
+                    };
                     LoadedData {
                         ds: Arc::new(ds),
+                        revision: Arc::new(()),
                         reports: vec![],
                         table: Some(t),
                         table_cfg: cfg,
@@ -141,13 +154,14 @@ impl App {
                     self.state.sync_selection();
                     self.state.tab = Tab::Data;
                 }
-                Ok(Output::NewChannel { file, channel, result }) => {
-                    if let Some(d) = self.state.files.get_mut(file) {
-                        let name = channel.name.clone();
-                        Arc::make_mut(&mut d.ds).channels.push(channel);
-                        self.state.sync_selection();
-                        self.state.log(LogLevel::Info, format!("Neuer Kanal „{name}“ angelegt{took}"));
+                Ok(Output::NewChannel { revision, channel, result }) => {
+                    let name = channel.name.clone();
+                    if !self.state.append_channel(&revision, channel) {
+                        self.state
+                            .log(LogLevel::Warn, format!("{}: Quelldaten wurden geschlossen oder geändert", f.title));
+                        continue;
                     }
+                    self.state.log(LogLevel::Info, format!("Neuer Kanal „{name}“ angelegt{took}"));
                     if let Some(r) = result {
                         self.state.set_results(vec![r]);
                         self.textures.clear();
@@ -242,8 +256,12 @@ impl App {
                     .selectable_label(st.active == Some(i), &name)
                     .on_hover_text(f.ds.source.display().to_string())
                     .clicked()
+                    && st.active != Some(i)
                 {
                     st.active = Some(i);
+                    st.primary = 0;
+                    st.secondary = 1;
+                    st.checked.clear();
                 }
                 if ui.small_button("✖").on_hover_text("Datei schließen").clicked() {
                     close = Some(i);
@@ -251,8 +269,7 @@ impl App {
             });
         }
         if let Some(i) = close {
-            st.files.remove(i);
-            st.active = if st.files.is_empty() { None } else { Some(i.min(st.files.len() - 1)) };
+            st.close_file(i);
         }
         st.sync_selection();
         let names = st.channel_names();
@@ -299,8 +316,8 @@ impl App {
                 ui.weak("Werte");
                 ui.label(ch.len().to_string());
                 ui.end_row();
-                ui.weak("Dauer");
-                ui.label(format!("{} s", fmt_num(ch.duration())));
+                ui.weak(if ch.x_is_time { "Dauer" } else { "x-Spanne" });
+                ui.label(format!("{} {}", fmt_num(ch.duration()), ch.x_unit));
                 ui.end_row();
             });
         }
@@ -378,5 +395,9 @@ impl eframe::App for App {
                 egui::Color32::WHITE,
             );
         }
+
+        // Nur mit SUITE_SCREENSHOTS: automatische Bildschirmfotos für die Doku
+        let ctx = ui.ctx().clone();
+        super::showcase::tick(self, &ctx);
     }
 }

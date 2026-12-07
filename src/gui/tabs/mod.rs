@@ -95,9 +95,8 @@ pub fn aligned_pair(app: &mut App) -> Option<(Signal, Signal)> {
         anyhow::ensure!(st.secondary != st.primary, "Bitte einen zweiten, anderen Kanal wählen (linke Leiste)");
         let a = d.ds.channels.get(st.primary).ok_or_else(|| anyhow::anyhow!("Hauptkanal fehlt"))?;
         let b = d.ds.channels.get(st.secondary).ok_or_else(|| anyhow::anyhow!("Zweitkanal fehlt"))?;
-        let (va, vb, fs) = crate::data::align_pair(a, b)?;
+        let (va, vb, fs, t0) = crate::data::align_pair_with_time(a, b)?;
         let fs = st.fs_override().unwrap_or(fs);
-        let t0 = a.x_at(0).max(b.x_at(0));
         let mk = |c: &crate::data::Channel, v: Vec<f64>| Signal {
             name: c.name.clone(),
             unit: c.unit.clone(),

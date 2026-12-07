@@ -239,7 +239,8 @@ fn draw_xy(
         .map_err(e)?;
 
     let base = if log_y { y0 } else { 0.0f64.clamp(y0, y1) };
-    let legend = series.len() > 1;
+    // Markierungen (z. B. Lagerfrequenzen) erscheinen in der Legende statt als Text im Diagramm
+    let legend = series.len() > 1 || vlines.iter().any(|v| !v.1.is_empty());
     for (k, (s, pts)) in series.iter().zip(&data).enumerate() {
         let color = PALETTE[k % PALETTE.len()];
         let name = s.name.clone();
@@ -308,21 +309,34 @@ fn draw_xy(
         }
     }
     let mark = RGBColor(200, 30, 30);
-    for (v, label) in vlines {
-        let v = tf(*v, log_x);
-        if v.is_finite() && v >= x0 && v <= x1 {
-            chart
-                .draw_series(std::iter::once(PathElement::new(vec![(v, y0), (v, y1)], mark.mix(0.7).stroke_width(1))))
-                .map_err(e)?;
-            if !label.is_empty() {
-                chart
-                    .draw_series(std::iter::once(Text::new(
-                        label.clone(),
-                        (v, y1 - 0.02 * (y1 - y0)),
-                        (FONT, 14).into_font().color(&mark),
-                    )))
-                    .map_err(e)?;
-            }
+    // Je Beschriftung eine Farbe; gleiche Beschriftung (z. B. BPFO 1×–3×) = gleiche Farbe, ein Legendeneintrag
+    let mut groups: Vec<&str> = Vec::new();
+    for (_, label) in vlines {
+        if !groups.contains(&label.as_str()) {
+            groups.push(label.as_str());
+        }
+    }
+    for (g, label) in groups.iter().enumerate() {
+        let color = if label.is_empty() {
+            mark
+        } else {
+            PALETTE[(series.len() + g) % PALETTE.len()]
+        };
+        let xs: Vec<f64> = vlines
+            .iter()
+            .filter(|v| v.1 == *label)
+            .map(|v| tf(v.0, log_x))
+            .filter(|v| v.is_finite() && *v >= x0 && *v <= x1)
+            .collect();
+        if xs.is_empty() {
+            continue;
+        }
+        let a = chart
+            .draw_series(xs.iter().map(|&v| PathElement::new(vec![(v, y0), (v, y1)], color.mix(0.8).stroke_width(2))))
+            .map_err(e)?;
+        if !label.is_empty() {
+            a.label(label.to_string())
+                .legend(move |(x, y)| PathElement::new(vec![(x + 10, y - 7), (x + 10, y + 7)], color.stroke_width(3)));
         }
     }
     for ((_, label), v) in hlines.iter().zip(hlines.iter().map(|h| tf(h.0, log_y))) {
@@ -400,11 +414,11 @@ fn draw_heatmap(root: &Area, title: &str, x_label: &str, y_label: &str, z_label:
     let (w, _) = root.dim_in_pixel();
     let (main, bar) = root.split_horizontally(w as i32 - 130);
     // y-Zeilen ggf. log-transformieren, Zeilen mit y <= 0 entfallen
-    let rows: Vec<usize> = (0..y.len()).filter(|&i| !log_y || y[i] > 0.0).collect();
-    let yc: Vec<f64> = rows.iter().map(|&i| if log_y { y[i].log10() } else { y[i] }).collect();
+    let rows: Vec<_> = y.iter().copied().zip(z).filter(|(y, _)| y.is_finite() && (!log_y || *y > 0.0)).collect();
+    let yc: Vec<f64> = rows.iter().map(|(y, _)| if log_y { y.log10() } else { *y }).collect();
     let xe = edges(x);
     let ye = edges(&yc);
-    let Some((zmin, zmax)) = finite_range(z.iter().flatten().copied()) else {
+    let Some((zmin, zmax)) = finite_range(rows.iter().flat_map(|(_, row)| row.iter().take(x.len()).copied())) else {
         return empty(root, title);
     };
     let zspan = if zmax > zmin { zmax - zmin } else { 1.0 };
@@ -432,9 +446,8 @@ fn draw_heatmap(root: &Area, title: &str, x_label: &str, y_label: &str, z_label:
         .draw()
         .map_err(e)?;
     let mut cells = Vec::with_capacity(rows.len() * x.len());
-    for (ri, &i) in rows.iter().enumerate() {
-        for j in 0..x.len() {
-            let v = z[i].get(j).copied().unwrap_or(f64::NAN);
+    for (ri, (_, row)) in rows.iter().enumerate() {
+        for (j, &v) in row.iter().take(x.len()).enumerate() {
             if v.is_finite() {
                 let c = lerp_color(&VIRIDIS, (v - zmin) / zspan);
                 cells.push(Rectangle::new([(xe[j], ye[ri]), (xe[j + 1], ye[ri + 1])], c.filled()));
@@ -620,6 +633,23 @@ mod tests {
         assert_eq!(nice_ticks(0.0, 10.0, 5), vec![0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
         let t = nice_ticks(-0.013, 0.021, 6);
         assert!(t.len() >= 4 && t.len() <= 10, "{t:?}");
+    }
+
+    #[test]
+    fn heatmap_handles_missing_rows_and_nonpositive_log_coordinates() {
+        let spec = |y| PlotSpec::Heatmap {
+            title: "Lücken".into(),
+            x_label: "x".into(),
+            y_label: "y".into(),
+            z_label: "z".into(),
+            x: vec![1.0, 2.0],
+            y,
+            z: vec![vec![3.0, 4.0]],
+            log_y: true,
+        };
+        for y in [vec![0.0], vec![1.0, 2.0]] {
+            assert!(render_png(&spec(y), WIDTH, HEIGHT).is_ok());
+        }
     }
 
     #[test]

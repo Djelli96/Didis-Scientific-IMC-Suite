@@ -1,6 +1,6 @@
 //! Dekodierung der Binärdaten und Umrechnung in physikalische Werte.
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 use super::model::*;
 
@@ -29,27 +29,42 @@ pub fn read_component_raw(buf: &[u8], file: &ImcFile, comp: &Component, warnings
     let little_endian = file.processor != 2; // 1 = Intel; 2 = Motorola (Big-Endian)
 
     let multiplexed = cp.subsequent_samples > 1 || cp.distance_bytes > 0;
-    if multiplexed {
+    let multiplexing = if multiplexed {
         warnings.push(format!(
             "Kanal '{channel}': verschachtelte Speicherung (Folgewerte {}, Abstand {} Byte) – bitte Werte gegenprüfen",
             cp.subsequent_samples, cp.distance_bytes
         ));
-    }
+        let n_sub = usize::try_from(cp.subsequent_samples.max(1))?;
+        let block_len = n_sub.checked_mul(elem_bytes).context("CP: Blockgröße zu groß")?;
+        let dist = usize::try_from(cp.distance_bytes.max(0))?;
+        let stride = if dist >= block_len {
+            dist
+        } else {
+            block_len.checked_add(dist).context("CP: Blockabstand zu groß")?
+        };
+        let offset = usize::try_from(cp.offset.max(0))?;
+        Some((offset, block_len, stride))
+    } else {
+        None
+    };
 
     let mut out = Vec::new();
     for b in &comp.buffers {
         let block =
             find_sample_block(file, b.sample_key_index).ok_or_else(|| anyhow::anyhow!("Kanal '{channel}': CS-Key mit Index {} fehlt", b.sample_key_index))?;
-        let start = block.data_offset + b.offset_in_cs;
-        let size = b.size.min(block.data_len.saturating_sub(b.offset_in_cs));
+        let available = buf
+            .get(block.data_offset..)
+            .and_then(|tail| tail.get(..block.data_len))
+            .and_then(|samples| samples.get(b.offset_in_cs..))
+            .with_context(|| format!("Kanal '{channel}': Pufferposition außerhalb des CS-Keys"))?;
+        let size = b.size.min(available.len());
         if size < b.size {
             warnings.push(format!(
                 "Kanal '{channel}': Puffer ragt über das Ende des CS-Keys hinaus ({} statt {} Byte) – Datei unvollständig?",
                 size, b.size
             ));
         }
-        ensure!(start + size <= buf.len(), "Kanal '{channel}': Pufferposition außerhalb der Datei");
-        let region = &buf[start..start + size];
+        let region = &available[..size];
         let filled = if b.filled_bytes > 0 && b.filled_bytes <= size { b.filled_bytes } else { size };
 
         // Ringpuffer: Daten beginnen bei offset_first_sample und laufen am Ende um
@@ -60,21 +75,10 @@ pub fn read_component_raw(buf: &[u8], file: &ImcFile, comp: &Component, warnings
             std::borrow::Cow::Owned((0..filled).map(|k| region[(off + k) % size]).collect())
         };
 
-        if multiplexed {
-            let n_sub = cp.subsequent_samples.max(1) as usize;
-            let block_len = n_sub * elem_bytes;
-            let dist = cp.distance_bytes.max(0) as usize;
-            let stride = if dist >= block_len { dist } else { block_len + dist };
-            let first = cp.offset.max(0) as usize;
-            let mut pos = first;
-            while pos + elem_bytes <= bytes.len() {
-                for k in 0..n_sub {
-                    let p = pos + k * elem_bytes;
-                    if p + width <= bytes.len() {
-                        out.push(decode_value(&bytes[p..p + width], fmt, little_endian));
-                    }
-                }
-                pos += stride.max(elem_bytes);
+        if let Some((offset, block_len, stride)) = multiplexing {
+            for block in bytes.get(offset..).unwrap_or_default().chunks(stride) {
+                let samples = &block[..block.len().min(block_len)];
+                out.extend(samples.chunks_exact(elem_bytes).map(|c| decode_value(&c[..width], fmt, little_endian)));
             }
         } else {
             if !bytes.len().is_multiple_of(elem_bytes) {

@@ -29,6 +29,29 @@ fn axis_fmt(log: bool) -> impl Fn(GridMark, &std::ops::RangeInclusive<f64>) -> S
     move |m: GridMark, _r: &std::ops::RangeInclusive<f64>| if log { fmt_num(10f64.powf(m.value)) } else { fmt_num(m.value) }
 }
 
+/// Reihenfarben (Tableau 10) – jede Kurve und jede Markierungsgruppe eigene Farbe.
+const PALETTE: [Color32; 10] = [
+    Color32::from_rgb(31, 119, 180),
+    Color32::from_rgb(255, 127, 14),
+    Color32::from_rgb(44, 160, 44),
+    Color32::from_rgb(214, 39, 40),
+    Color32::from_rgb(148, 103, 189),
+    Color32::from_rgb(140, 86, 75),
+    Color32::from_rgb(227, 119, 194),
+    Color32::from_rgb(127, 127, 127),
+    Color32::from_rgb(188, 189, 34),
+    Color32::from_rgb(23, 190, 207),
+];
+
+/// Farbe je Beschriftung: gleiche Beschriftung (z. B. alle BPFO-Harmonischen) = gleiche Farbe.
+fn label_color(labels: &mut Vec<String>, label: &str, offset: usize) -> Color32 {
+    let k = labels.iter().position(|l| l == label).unwrap_or_else(|| {
+        labels.push(label.to_string());
+        labels.len() - 1
+    });
+    PALETTE[(offset + k) % PALETTE.len()]
+}
+
 fn color(c: plotters::style::RGBColor) -> Color32 {
     Color32::from_rgb(c.0, c.1, c.2)
 }
@@ -58,7 +81,8 @@ pub fn show(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Texture
                 plot = plot.legend(Legend::default());
             }
             plot.show(ui, |pu| {
-                for s in series {
+                for (k, s) in series.iter().enumerate() {
+                    let col = PALETTE[k % PALETTE.len()];
                     let pts: Vec<[f64; 2]> =
                         s.x.iter()
                             .zip(&s.y)
@@ -66,8 +90,8 @@ pub fn show(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Texture
                             .filter(|p| p[0].is_finite() && p[1].is_finite())
                             .collect();
                     match s.style {
-                        SeriesStyle::Line => pu.line(Line::new(s.name.clone(), PlotPoints::from(pts)).width(1.5)),
-                        SeriesStyle::Points => pu.points(Points::new(s.name.clone(), PlotPoints::from(pts)).radius(3.0)),
+                        SeriesStyle::Line => pu.line(Line::new(s.name.clone(), PlotPoints::from(pts)).color(col).width(1.5)),
+                        SeriesStyle::Points => pu.points(Points::new(s.name.clone(), PlotPoints::from(pts)).color(col).radius(3.0)),
                         SeriesStyle::Bars | SeriesStyle::Stems => {
                             let mut xs: Vec<f64> = pts.iter().map(|p| p[0]).collect();
                             xs.sort_by(|a, b| a.total_cmp(b));
@@ -75,20 +99,23 @@ pub fn show(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Texture
                             let step = if step.is_finite() { step } else { 1.0 };
                             let w = if s.style == SeriesStyle::Bars { 0.8 * step } else { 0.15 * step };
                             let bars: Vec<Bar> = pts.iter().map(|p| Bar::new(p[0], p[1]).width(w)).collect();
-                            pu.bar_chart(BarChart::new(s.name.clone(), bars));
+                            pu.bar_chart(BarChart::new(s.name.clone(), bars).color(col));
                         }
                     }
                 }
+                let mut seen: Vec<String> = Vec::new();
                 for (v, label) in vlines {
                     let v = tf(*v, lx);
                     if v.is_finite() {
-                        pu.vline(VLine::new(label.clone(), v).color(Color32::from_rgb(200, 40, 40)).width(1.0));
+                        let c = label_color(&mut seen, label, series.len());
+                        pu.vline(VLine::new(label.clone(), v).color(c).width(1.0));
                     }
                 }
                 for (v, label) in hlines {
                     let v = tf(*v, ly);
                     if v.is_finite() {
-                        pu.hline(HLine::new(label.clone(), v).color(Color32::from_rgb(200, 40, 40)).width(1.5));
+                        let c = label_color(&mut seen, label, series.len());
+                        pu.hline(HLine::new(label.clone(), v).color(c).width(1.5));
                     }
                 }
             });

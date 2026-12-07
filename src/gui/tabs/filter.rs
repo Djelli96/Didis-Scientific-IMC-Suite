@@ -236,10 +236,11 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
 }
 
 fn filter_action(app: &mut App) {
-    let Some(file) = app.state.active else { return };
-    let Some(ch) = app.state.files[file].ds.channels.get(app.state.primary).cloned() else {
+    let Some(data) = app.state.active_data() else { return };
+    let Some(ch) = data.ds.channels.get(app.state.primary).cloned() else {
         return;
     };
+    let revision = data.revision.clone();
     let Some(fs) = app.state.fs_override().or(ch.sample_rate()) else {
         log_err(
             app,
@@ -261,7 +262,7 @@ fn filter_action(app: &mut App) {
     app.spawn(format!("Filter {}", ch.name), move || {
         let (channel, result) = filter_channel(&ch, fs, &spec)?;
         Ok(Output::NewChannel {
-            file,
+            revision,
             channel,
             result: Some(result),
         })

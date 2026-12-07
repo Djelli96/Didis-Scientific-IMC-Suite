@@ -46,7 +46,7 @@ fn sources(app: &App) -> Vec<Table> {
                 (if c.unit.is_empty() { "–".to_string() } else { c.unit.clone() }).into(),
                 c.len().into(),
                 Value::Num(c.sample_rate().unwrap_or(f64::NAN)),
-                c.duration().into(),
+                Value::Num(if c.x_is_time { c.duration() } else { f64::NAN }),
                 (if c.source_x_unit.is_empty() {
                     "–".to_string()
                 } else {
@@ -69,7 +69,7 @@ fn report_data(app: &App) -> ReportData {
     ReportData {
         meta: app.state.meta.clone(),
         sources: if app.state.include_sources { sources(app) } else { vec![] },
-        sections: app.state.report.clone(),
+        sections: app.state.report.iter().map(|section| section.as_ref().clone()).collect(),
         options: ReportOptions {
             include_plots: app.state.include_plots,
             ..Default::default()

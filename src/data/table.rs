@@ -78,11 +78,22 @@ impl RawTable {
         let time: Option<Vec<f64>> = match cfg.time_column {
             Some(i) => {
                 anyhow::ensure!(i < self.columns.len(), "Ungültige Zeit-Spalte");
-                Some(self.columns[i].iter().map(|v| v * cfg.time_unit_seconds).collect())
+                anyhow::ensure!(cfg.time_unit_seconds.is_finite() && cfg.time_unit_seconds > 0.0, "Ungültige Zeiteinheit");
+                let time: Vec<f64> = self.columns[i].iter().map(|v| v * cfg.time_unit_seconds).collect();
+                anyhow::ensure!(
+                    is_strictly_increasing(&time),
+                    "Die Zeit-Spalte muss mindestens zwei gültige, streng steigende Zeitwerte enthalten"
+                );
+                Some(time)
             }
-            None => None,
+            None => {
+                anyhow::ensure!(
+                    cfg.fallback_rate.is_finite() && cfg.fallback_rate > 0.0 && cfg.fallback_rate.recip().is_finite(),
+                    "Abtastrate muss endlich und > 0 sein"
+                );
+                None
+            }
         };
-        anyhow::ensure!(cfg.fallback_rate > 0.0 || time.is_some(), "Abtastrate muss > 0 sein");
 
         for (ci, col) in self.columns.iter().enumerate() {
             if Some(ci) == cfg.time_column {
@@ -90,25 +101,24 @@ impl RawTable {
             }
             let ch = match &time {
                 Some(t) => {
-                    // Nur Zeilen mit gültiger Zeit UND gültigem Wert – Zeit und Wert bleiben gekoppelt.
-                    let (mut xs, mut vs) = (Vec::new(), Vec::new());
-                    for (k, &v) in col.iter().enumerate() {
-                        if let Some(&tk) = t.get(k)
-                            && v.is_finite()
-                            && tk.is_finite()
-                        {
-                            xs.push(tk);
-                            vs.push(v);
-                        }
-                    }
-                    if vs.len() < 2 {
+                    // Lücken mit bekanntem Zeitpunkt bleiben im Raster für spätere Interpolation.
+                    let (mut xs, mut vs): (Vec<_>, Vec<_>) = t.iter().copied().zip(col.iter().copied()).filter(|(t, _)| t.is_finite()).unzip();
+                    let Some(first) = vs.iter().position(|v| v.is_finite()) else {
+                        continue;
+                    };
+                    let last = vs.iter().rposition(|v| v.is_finite()).unwrap();
+                    if first == last {
                         continue;
                     }
+                    xs.truncate(last + 1);
+                    vs.truncate(last + 1);
+                    xs.drain(..first);
+                    vs.drain(..first);
                     let x = uniform_if_possible(xs);
                     make_channel(&self.headers[ci], &self.units[ci], vs, x)
                 }
                 None => {
-                    let Some(vs) = fill_gaps(col, &mut ds.notes, &self.headers[ci]) else {
+                    let Some((first, vs)) = fill_gaps(col, &mut ds.notes, &self.headers[ci]) else {
                         continue;
                     };
                     make_channel(
@@ -117,7 +127,7 @@ impl RawTable {
                         vs,
                         XAxis::Uniform {
                             dx: 1.0 / cfg.fallback_rate,
-                            x0: 0.0,
+                            x0: first as f64 / cfg.fallback_rate,
                         },
                     )
                 }
@@ -170,7 +180,7 @@ fn uniform_if_possible(xs: Vec<f64>) -> XAxis {
 
 /// Entfernt führende/abschließende Lücken; innere Lücken werden linear interpoliert,
 /// damit die Zeitzuordnung bei fester Abtastrate erhalten bleibt.
-fn fill_gaps(col: &[f64], notes: &mut Vec<String>, name: &str) -> Option<Vec<f64>> {
+fn fill_gaps(col: &[f64], notes: &mut Vec<String>, name: &str) -> Option<(usize, Vec<f64>)> {
     let first = col.iter().position(|v| v.is_finite())?;
     let last = col.iter().rposition(|v| v.is_finite())?;
     let mut v: Vec<f64> = col[first..=last].to_vec();
@@ -195,12 +205,9 @@ fn fill_gaps(col: &[f64], notes: &mut Vec<String>, name: &str) -> Option<Vec<f64
         notes.push(format!("Kanal '{name}': {filled} fehlende Werte linear interpoliert."));
     }
     if first > 0 {
-        notes.push(format!(
-            "Kanal '{name}': beginnt erst in Zeile {} – Zeitachse beginnt dennoch bei 0 s.",
-            first + 1
-        ));
+        notes.push(format!("Kanal '{name}': beginnt erst in Datenzeile {}.", first + 1));
     }
-    (v.len() >= 2).then_some(v)
+    (v.len() >= 2).then_some((first, v))
 }
 
 fn is_strictly_increasing(v: &[f64]) -> bool {
@@ -230,8 +237,45 @@ mod tests {
 
     #[test]
     fn gaps_are_interpolated() {
-        let mut notes = vec![];
-        let v = fill_gaps(&[f64::NAN, 1.0, f64::NAN, 3.0, f64::NAN], &mut notes, "a").unwrap();
-        assert_eq!(v, vec![1.0, 2.0, 3.0]);
+        let t = RawTable {
+            headers: vec!["a".into(), "b".into()],
+            units: vec![String::new(); 2],
+            columns: vec![vec![0.0; 5], vec![f64::NAN, 1.0, f64::NAN, 3.0, f64::NAN]],
+            ..Default::default()
+        };
+        let ds = t.to_dataset(&TableConfig::default()).unwrap();
+        assert_eq!(ds.channels[1].values, vec![1.0, 2.0, 3.0]);
+        assert_eq!(ds.channels[1].x_at(0), ds.channels[0].x_at(1));
+    }
+
+    #[test]
+    fn non_monotonic_time_column_is_rejected() {
+        let t = RawTable {
+            headers: vec!["Zeit".into(), "U".into()],
+            units: vec!["s".into(), "V".into()],
+            columns: vec![vec![0.0, 0.5, 0.25, 1.0], vec![1.0, 2.0, 3.0, 4.0]],
+            ..Default::default()
+        };
+        assert!(
+            t.to_dataset(&TableConfig {
+                time_column: Some(0),
+                ..Default::default()
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn time_column_keeps_timestamps_of_interior_gaps() {
+        let t = RawTable {
+            headers: vec!["Zeit".into(), "U".into()],
+            units: vec!["s".into(), "V".into()],
+            columns: vec![vec![0.0, 0.5, 1.0, 1.5], vec![f64::NAN, 1.0, f64::NAN, 3.0]],
+            ..Default::default()
+        };
+        let ds = t.to_dataset(&t.suggest_config()).unwrap();
+        let ch = &ds.channels[0];
+        assert_eq!(ch.x_values(), [0.5, 1.0, 1.5]);
+        assert!(ch.values[1].is_nan());
     }
 }

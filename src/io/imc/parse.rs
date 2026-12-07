@@ -143,7 +143,7 @@ fn handle_key(
             let mut f = Fields::new(key.content, "CP");
             let cp = CpInfo {
                 buffer_ref: f.int()?,
-                bytes: f.uint()? as usize,
+                bytes: f.usize()?,
                 number_format: f.int()?,
                 significant_bits: f.int()?,
                 mask: f.int().unwrap_or(0),
@@ -207,23 +207,24 @@ fn handle_key(
 /// Ref, CS-Index, Offset, Größe, Offset 1. Wert, gefüllte Bytes, (res.), x0, AddTime, Userinfo[, NewEvent]
 fn parse_cb(content: &[u8]) -> Result<Vec<BufferInfo>> {
     let mut f = Fields::new(content, "Cb");
-    let n = f.uint()? as usize;
-    let user_bytes = f.uint()? as usize;
+    let n = f.usize()?;
+    let user_bytes = f.usize()?;
     anyhow::ensure!(n >= 1, "Cb ohne Puffer");
     // Ob ein NewEvent-Feld folgt, lässt sich nur über die Feldanzahl erkennen
     // (bei Userinfo-Länge 0 eindeutig).
     let remaining_fields = f.rest().iter().filter(|&&b| b == b',').count() + 1;
-    let has_new_event = user_bytes == 0 && n > 0 && remaining_fields == n * 11;
+    anyhow::ensure!(n <= remaining_fields / 9, "Cb enthält weniger Felder als für {n} Puffer benötigt");
+    let has_new_event = user_bytes == 0 && n.checked_mul(11) == Some(remaining_fields);
 
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let b = BufferInfo {
             buffer_ref: f.int()?,
             sample_key_index: f.int()?,
-            offset_in_cs: f.uint()? as usize,
-            size: f.uint()? as usize,
-            offset_first_sample: f.uint()? as usize,
-            filled_bytes: f.uint()? as usize,
+            offset_in_cs: f.usize()?,
+            size: f.usize()?,
+            offset_first_sample: f.usize()?,
+            filled_bytes: f.usize()?,
             x0: {
                 let _reserved = f.int()?;
                 f.float()?
@@ -232,10 +233,8 @@ fn parse_cb(content: &[u8]) -> Result<Vec<BufferInfo>> {
         };
         out.push(b);
         if i + 1 < n {
+            anyhow::ensure!(user_bytes <= f.rest().len(), "Cb: Userinfo überschreitet den Key-Inhalt");
             f.skip_bytes(user_bytes);
-            if user_bytes == 0 {
-                let _ = f.raw(); // leeres Userinfo-Feld
-            }
             if has_new_event {
                 let _ = f.int();
             }
@@ -263,4 +262,23 @@ fn current_component(file: &mut ImcFile) -> Result<&mut Component> {
         });
     }
     Ok(file.groups.last_mut().unwrap().components.last_mut().unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multiple_buffers_with_empty_user_info() {
+        let buffers = parse_cb(b"2,0,1,1,0,4,0,4,1,0,0,,2,1,4,4,0,4,1,2,0,").unwrap();
+        assert_eq!(buffers.len(), 2);
+        assert_eq!(buffers[1].buffer_ref, 2);
+        assert_eq!(buffers[1].offset_in_cs, 4);
+        assert_eq!(buffers[1].x0, 2.0);
+    }
+
+    #[test]
+    fn buffer_count_cannot_exceed_available_fields() {
+        assert!(parse_cb(b"100,0,1,1,0,4,0,4,1,0,0,").is_err());
+    }
 }

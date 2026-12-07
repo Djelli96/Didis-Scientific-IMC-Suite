@@ -202,9 +202,17 @@ pub fn cross(ds: &Dataset, a_name: &str, b_name: &str) -> anyhow::Result<Analysi
     let (va, vb, fs) = align_pair(a, b)?;
     let xa = dsp::detrend_constant(&va);
     let xb = dsp::detrend_constant(&vb);
+    let norm = xa.iter().map(|v| v * v).sum::<f64>().sqrt() * xb.iter().map(|v| v * v).sum::<f64>().sqrt();
+    anyhow::ensure!(
+        va[1..].iter().any(|v| *v != va[0]) && vb[1..].iter().any(|v| *v != vb[0]),
+        "Kreuzkorrelation für '{a_name}' und '{b_name}' nicht definiert: mindestens ein Signal ist konstant"
+    );
+    anyhow::ensure!(
+        norm.is_finite() && norm > 0.0,
+        "Kreuzkorrelation für '{a_name}' und '{b_name}' kann nicht normiert werden"
+    );
     let (lags, r) = xcorr(&xa, &xb);
-    let norm = (xa.iter().map(|v| v * v).sum::<f64>() * xb.iter().map(|v| v * v).sum::<f64>()).sqrt();
-    let rn: Vec<f64> = r.iter().map(|v| if norm > 0.0 { v / norm } else { 0.0 }).collect();
+    let rn: Vec<f64> = r.iter().map(|v| v / norm).collect();
     let (imax, _) = rn.iter().enumerate().max_by(|x, y| x.1.abs().total_cmp(&y.1.abs())).unwrap();
     // Sub-Sample-Verfeinerung per Parabel
     let frac = if imax > 0 && imax + 1 < rn.len() {
@@ -343,5 +351,28 @@ mod tests {
             _ => panic!(),
         };
         assert!((shift - 0.010).abs() < 0.0005, "shift = {shift}");
+    }
+
+    #[test]
+    fn cross_rejects_constant_signals_instead_of_reporting_a_delay() {
+        let a = Channel {
+            name: "a".into(),
+            unit: "V".into(),
+            comment: String::new(),
+            values: vec![0.1; 100],
+            x: XAxis::Uniform { dx: 0.001, x0: 0.0 },
+            x_is_time: true,
+            x_unit: "s".into(),
+            source_x_unit: "s".into(),
+        };
+        let mut b = a.clone();
+        b.name = "b".into();
+        b.values[30] = 1.0;
+        let ds = Dataset {
+            channels: vec![a, b],
+            ..Default::default()
+        };
+        let err = cross(&ds, "a", "b").unwrap_err();
+        assert!(err.to_string().contains("konstant"));
     }
 }

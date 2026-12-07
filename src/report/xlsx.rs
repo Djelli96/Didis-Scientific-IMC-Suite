@@ -185,12 +185,6 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
     let overview_list_row = row;
     ws.set_column_width(0, 34)?;
     ws.set_column_width(1, 60)?;
-    ws.write_string_with_format(
-        overview_list_row + data.sections.len() as u32 + 3,
-        0,
-        format!("Erstellt mit {APP_NAME} {APP_VERSION} am {}", chrono::Local::now().format("%d.%m.%Y %H:%M")),
-        &f.note,
-    )?;
     let mut listing: Vec<(String, String)> = Vec::new();
 
     if !data.sources.is_empty() {
@@ -264,6 +258,12 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
         ws.write_url_with_text(r, 0, format!("internal:'{name}'!A1").as_str(), name)?;
         ws.write_string(r, 1, desc)?;
     }
+    ws.write_string_with_format(
+        overview_list_row + listing.len() as u32 + 2,
+        0,
+        format!("Erstellt mit {APP_NAME} {APP_VERSION} am {}", chrono::Local::now().format("%d.%m.%Y %H:%M")),
+        &f.note,
+    )?;
     Ok(wb.save_to_buffer()?)
 }
 
@@ -286,7 +286,12 @@ pub fn export_dataset(ds: &Dataset, path: &Path) -> Result<()> {
         let base = &ds.channels[i];
         let mut group = vec![i];
         let mut j = i + 1;
-        while j < ds.channels.len() && ds.channels[j].x == base.x && ds.channels[j].len() == base.len() {
+        while let Some(ch) = ds.channels.get(j)
+            && ch.x_is_time == base.x_is_time
+            && ch.x_unit == base.x_unit
+            && ch.len() == base.len()
+            && ch.x == base.x
+        {
             group.push(j);
             j += 1;
         }
@@ -333,4 +338,67 @@ pub fn export_dataset(ds: &Dataset, path: &Path) -> Result<()> {
     wb.save(path)
         .with_context(|| format!("Excel-Datei '{}' konnte nicht geschrieben werden", path.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use calamine::{Data, Reader, Xlsx, open_workbook};
+
+    use super::*;
+    use crate::data::{Channel, XAxis};
+    use crate::report::{AnalysisOutput, document::compose};
+
+    #[test]
+    fn overview_footer_follows_all_listed_sheets() {
+        let mut section = AnalysisOutput::new("Analyse", "Werte", "");
+        section.data = (1..=4)
+            .map(|i| DataBlock {
+                name: format!("Messreihe {i}"),
+                columns: vec![],
+                chart: false,
+                log_y: false,
+            })
+            .collect();
+        let data = ReportData {
+            sections: vec![section],
+            ..ReportData::default()
+        };
+
+        let bytes = render(&data, &compose(&data).unwrap()).unwrap();
+        let mut workbook = Xlsx::new(Cursor::new(bytes)).unwrap();
+        let overview = workbook.worksheet_range("Übersicht").unwrap();
+        let row_labels: Vec<_> = overview.rows().filter_map(|row| row.first()).collect();
+        assert!(row_labels.contains(&&Data::String("01 Daten 4 Messreihe 4".into())));
+        assert!(matches!(row_labels.last(), Some(Data::String(s)) if s.starts_with("Erstellt mit ")));
+    }
+
+    #[test]
+    fn identical_coordinates_with_different_units_keep_separate_axes() {
+        let channel = |name: &str, x_unit: &str, x_is_time| Channel {
+            name: name.into(),
+            unit: "V".into(),
+            comment: String::new(),
+            values: vec![1.0, 2.0],
+            x: XAxis::Uniform { dx: 1.0, x0: 0.0 },
+            x_is_time,
+            x_unit: x_unit.into(),
+            source_x_unit: x_unit.into(),
+        };
+        let data = Dataset {
+            channels: vec![channel("Zeitkanal", "s", true), channel("Spektrum", "Hz", false)],
+            ..Dataset::default()
+        };
+        let path = std::env::temp_dir().join(format!("scientific-suite-axes-{}.xlsx", std::process::id()));
+        export_dataset(&data, &path).unwrap();
+        let mut workbook: Xlsx<_> = open_workbook(&path).unwrap();
+        let measurements = workbook.worksheet_range("Messdaten").unwrap();
+        drop(workbook);
+        std::fs::remove_file(path).unwrap();
+
+        assert_eq!(measurements.get_value((0, 0)), Some(&Data::String("Zeit [s]".into())));
+        assert_eq!(measurements.get_value((0, 2)), Some(&Data::String("x [Hz]".into())));
+        assert_eq!(measurements.get_value((0, 3)), Some(&Data::String("Spektrum [V]".into())));
+    }
 }
