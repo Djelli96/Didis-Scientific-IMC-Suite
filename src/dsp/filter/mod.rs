@@ -1,0 +1,135 @@
+//! Digitale Filter.
+
+pub mod design;
+pub mod smooth;
+pub mod sos;
+
+use anyhow::Result;
+
+pub use design::{Band, Prototype};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterKind {
+    ButterLowpass,
+    ButterHighpass,
+    ButterBandpass,
+    ButterBandstop,
+    ChebyLowpass,
+    ChebyHighpass,
+    ChebyBandpass,
+    Median,
+    SavitzkyGolay,
+    MovingAverage,
+}
+
+impl FilterKind {
+    pub const ALL: [FilterKind; 10] = [
+        FilterKind::ButterLowpass,
+        FilterKind::ButterHighpass,
+        FilterKind::ButterBandpass,
+        FilterKind::ButterBandstop,
+        FilterKind::ChebyLowpass,
+        FilterKind::ChebyHighpass,
+        FilterKind::ChebyBandpass,
+        FilterKind::Median,
+        FilterKind::SavitzkyGolay,
+        FilterKind::MovingAverage,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FilterKind::ButterLowpass => "Butterworth Tiefpass",
+            FilterKind::ButterHighpass => "Butterworth Hochpass",
+            FilterKind::ButterBandpass => "Butterworth Bandpass",
+            FilterKind::ButterBandstop => "Butterworth Bandsperre (z. B. 50 Hz)",
+            FilterKind::ChebyLowpass => "Tschebyscheff I Tiefpass",
+            FilterKind::ChebyHighpass => "Tschebyscheff I Hochpass",
+            FilterKind::ChebyBandpass => "Tschebyscheff I Bandpass",
+            FilterKind::Median => "Median",
+            FilterKind::SavitzkyGolay => "Savitzky-Golay",
+            FilterKind::MovingAverage => "Gleitender Mittelwert",
+        }
+    }
+
+    pub fn needs_second_freq(self) -> bool {
+        matches!(self, FilterKind::ButterBandpass | FilterKind::ButterBandstop | FilterKind::ChebyBandpass)
+    }
+
+    pub fn uses_frequency(self) -> bool {
+        !matches!(self, FilterKind::Median | FilterKind::SavitzkyGolay | FilterKind::MovingAverage)
+    }
+
+    pub fn is_chebyshev(self) -> bool {
+        matches!(self, FilterKind::ChebyLowpass | FilterKind::ChebyHighpass | FilterKind::ChebyBandpass)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilterSpec {
+    pub kind: FilterKind,
+    pub f1: f64,
+    pub f2: f64,
+    /// Ordnung (IIR) bzw. Kernel-/Fensterlänge (Median, SG, Mittelwert)
+    pub order: usize,
+    /// Savitzky-Golay: Polynomordnung
+    pub poly: usize,
+    /// Tschebyscheff: Welligkeit in dB
+    pub ripple_db: f64,
+}
+
+impl Default for FilterSpec {
+    fn default() -> Self {
+        Self {
+            kind: FilterKind::ButterLowpass,
+            f1: 50.0,
+            f2: 200.0,
+            order: 4,
+            poly: 3,
+            ripple_db: 0.5,
+        }
+    }
+}
+
+impl FilterSpec {
+    pub fn describe(&self) -> String {
+        match self.kind {
+            FilterKind::Median => format!("Median, Kernel {}", self.order),
+            FilterKind::SavitzkyGolay => format!("Savitzky-Golay, Fenster {}, Polynom {}", self.order, self.poly),
+            FilterKind::MovingAverage => format!("Gleitender Mittelwert über {} Werte", self.order),
+            k if k.needs_second_freq() => format!("{}, {}–{} Hz, Ordnung {}", k.name(), self.f1, self.f2, self.order),
+            k => format!("{}, {} Hz, Ordnung {}", k.name(), self.f1, self.order),
+        }
+    }
+
+    pub fn apply(&self, x: &[f64], fs: f64) -> Result<Vec<f64>> {
+        let proto = if self.kind.is_chebyshev() {
+            Prototype::Chebyshev1(self.ripple_db)
+        } else {
+            Prototype::Butterworth
+        };
+        let band = match self.kind {
+            FilterKind::ButterLowpass | FilterKind::ChebyLowpass => Band::Lowpass(self.f1),
+            FilterKind::ButterHighpass | FilterKind::ChebyHighpass => Band::Highpass(self.f1),
+            FilterKind::ButterBandpass | FilterKind::ChebyBandpass => Band::Bandpass(self.f1, self.f2),
+            FilterKind::ButterBandstop => Band::Bandstop(self.f1, self.f2),
+            FilterKind::Median => return smooth::median(x, self.order),
+            FilterKind::SavitzkyGolay => return smooth::savitzky_golay(x, self.order, self.poly),
+            FilterKind::MovingAverage => return Ok(smooth::moving_average(x, self.order)),
+        };
+        let sos = design::design(self.order, proto, band, fs)?;
+        sos::sosfiltfilt(&sos, x)
+    }
+}
+
+/// Bequeme Hilfsfunktionen für Analysemodule.
+pub fn lowpass(x: &[f64], fs: f64, fc: f64, order: usize) -> Result<Vec<f64>> {
+    sos::sosfiltfilt(&design::design(order, Prototype::Butterworth, Band::Lowpass(fc), fs)?, x)
+}
+
+pub fn highpass(x: &[f64], fs: f64, fc: f64, order: usize) -> Result<Vec<f64>> {
+    sos::sosfiltfilt(&design::design(order, Prototype::Butterworth, Band::Highpass(fc), fs)?, x)
+}
+
+pub fn bandpass(x: &[f64], fs: f64, f1: f64, f2: f64, order: usize) -> Result<Vec<f64>> {
+    sos::sosfiltfilt(&design::design(order, Prototype::Butterworth, Band::Bandpass(f1, f2), fs)?, x)
+}

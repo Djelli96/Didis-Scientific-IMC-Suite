@@ -1,0 +1,466 @@
+//! Elektrische Größen: Echt-Effektivwert, Netzfrequenz, Oberschwingungen/THD
+//! (Fenster über ganze Perioden wie IEC 61000-4-7), Leistung aus Spannung und
+//! Strom, Restwelligkeit (Ripple) von Gleichgrößen und Einschaltstrom.
+
+use anyhow::{Result, ensure};
+use num_complex::Complex64 as C;
+
+use crate::dsp::{self, fft::rfft, integrate};
+use crate::report::{AnalysisOutput, DataBlock, PlotSpec, Series, SeriesStyle, Table, Value, fmt_num};
+
+use super::quantity::{Quantity, classify};
+use super::{Signal, events, frequency, time_series_plot};
+
+#[derive(Clone, Debug)]
+pub struct HarmonicResult {
+    pub f0: f64,
+    pub periods: usize,
+    pub samples: usize,
+    pub dc: f64,
+    /// Scheitelwert der h-ten Harmonischen, Index 0 = Ordnung 1
+    pub amplitude: Vec<f64>,
+    /// Phase in Grad
+    pub phase_deg: Vec<f64>,
+    /// THD bezogen auf die Grundschwingung (THD-F) in %
+    pub thd_percent: f64,
+    pub complex: Vec<C>,
+}
+
+/// Grundfrequenz: Nulldurchgänge, ersatzweise stärkste Spektrallinie.
+pub fn fundamental(x: &[f64], fs: f64) -> f64 {
+    let sp = frequency::spectrum(x, fs, crate::dsp::window::Window::Hann, 0);
+    match events::frequency_from_crossings(x, fs) {
+        // Nulldurchgänge nur nehmen, wenn sie zur Spektrallinie passen (Oberschwingungen
+        // können zusätzliche Durchgänge erzeugen)
+        Some(f) if (f - sp.dominant_freq).abs() < 0.05 * sp.dominant_freq.max(f) => f,
+        _ => sp.dominant_freq,
+    }
+}
+
+/// Oberschwingungsanalyse über eine ganze Zahl von Perioden (Rechteckfenster ohne Leakage).
+pub fn harmonic_analysis(x: &[f64], fs: f64, f0_hint: Option<f64>, max_order: usize) -> Result<HarmonicResult> {
+    let f0 = f0_hint.unwrap_or_else(|| fundamental(x, fs));
+    ensure!(f0.is_finite() && f0 > 0.0, "Grundfrequenz nicht bestimmbar");
+    let spp = fs / f0; // Abtastwerte je Periode
+    ensure!(spp >= 4.0, "Abtastrate {} Hz zu klein für {} Hz", fmt_num(fs), fmt_num(f0));
+    let periods = (x.len() as f64 / spp).floor() as usize;
+    ensure!(periods >= 1, "Weniger als eine Periode im Signal");
+    // Bei vielen Perioden auf höchstens 200 begrenzen (Rechenzeit, Stationarität)
+    let periods = periods.min(200);
+    let samples = (periods as f64 * spp).round() as usize;
+    let samples = samples.min(x.len());
+    let seg = &x[..samples];
+    let spec = rfft(seg);
+    let nf = samples as f64;
+    let max_h = max_order.min(((fs / 2.0) / f0).floor() as usize).max(1);
+    let mut amplitude = Vec::with_capacity(max_h);
+    let mut phase_deg = Vec::with_capacity(max_h);
+    let mut complex = Vec::with_capacity(max_h);
+    for h in 1..=max_h {
+        let k = h * periods;
+        if k >= spec.len() {
+            break;
+        }
+        let c = spec[k] * (2.0 / nf);
+        amplitude.push(c.norm());
+        phase_deg.push(c.arg().to_degrees());
+        complex.push(c);
+    }
+    let a1 = amplitude.first().copied().unwrap_or(0.0);
+    let thd = if a1 > 0.0 {
+        100.0 * amplitude.iter().skip(1).map(|a| a * a).sum::<f64>().sqrt() / a1
+    } else {
+        f64::NAN
+    };
+    Ok(HarmonicResult {
+        f0,
+        periods,
+        samples,
+        dc: spec[0].re / nf,
+        amplitude,
+        phase_deg,
+        thd_percent: thd,
+        complex,
+    })
+}
+
+fn si_values(sig: &Signal) -> (Vec<f64>, Quantity, &'static str) {
+    let (q, factor, si) = classify(&sig.unit);
+    if q == Quantity::Unknown {
+        (sig.values.clone(), q, "")
+    } else {
+        (sig.values.iter().map(|v| v * factor).collect(), q, si)
+    }
+}
+
+/// Echt-Effektivwert, Netzfrequenz, Kurvenform und Oberschwingungen bis `max_order`.
+pub fn ac_analysis(sig: &Signal, max_order: usize) -> Result<AnalysisOutput> {
+    let x = &sig.values;
+    let u = sig.unit.as_str();
+    let hr = harmonic_analysis(x, sig.fs, None, max_order)?;
+    let seg = &x[..hr.samples];
+    let rms = dsp::rms(seg);
+    let dc = dsp::mean(seg);
+    let ac = dsp::rms(&dsp::detrend_constant(seg));
+    let peak = dsp::max_abs(seg);
+    let rect = seg.iter().map(|v| v.abs()).sum::<f64>() / seg.len() as f64;
+    let a1 = hr.amplitude.first().copied().unwrap_or(f64::NAN);
+    let mut out = AnalysisOutput::new("Elektrische Größen", "Effektivwert und Oberschwingungen", sig.label());
+    out.tables.push(Table::key_values(
+        "Kennwerte",
+        vec![
+            ("Grundfrequenz", hr.f0.into(), "Hz"),
+            ("Ausgewertete Perioden", hr.periods.into(), ""),
+            ("Echt-Effektivwert (True RMS)", rms.into(), u),
+            ("Gleichanteil", dc.into(), u),
+            ("Wechselanteil (RMS)", ac.into(), u),
+            ("Effektivwert Grundschwingung", (a1 / 2f64.sqrt()).into(), u),
+            ("Spitzenwert", peak.into(), u),
+            ("Scheitelfaktor", (peak / rms).into(), ""),
+            ("Formfaktor (RMS / Gleichrichtwert)", (rms / rect).into(), ""),
+            ("THD (bez. auf Grundschwingung)", hr.thd_percent.into(), "%"),
+            (
+                "THD-R (bez. auf Gesamt-RMS)",
+                (100.0 * (ac * ac - a1 * a1 / 2.0).max(0.0).sqrt() / ac).into(),
+                "%",
+            ),
+        ],
+    ));
+    let mut t = Table::new(
+        "Oberschwingungen",
+        &[
+            "Ordnung",
+            "Frequenz [Hz]",
+            &format!("Scheitelwert [{u}]"),
+            &format!("Effektivwert [{u}]"),
+            "Anteil [%]",
+            "Phase [°]",
+        ],
+    );
+    for (i, a) in hr.amplitude.iter().enumerate() {
+        t.push(vec![
+            (i + 1).into(),
+            (hr.f0 * (i + 1) as f64).into(),
+            (*a).into(),
+            (a / 2f64.sqrt()).into(),
+            (100.0 * a / a1).into(),
+            hr.phase_deg[i].into(),
+        ]);
+    }
+    out.tables
+        .push(t.with_note("Rechteckfenster über ganze Perioden der Grundfrequenz (vgl. IEC 61000-4-7)."));
+    out.summary.push(format!(
+        "f = {} Hz, U/I_RMS = {} {u}, THD = {} %",
+        fmt_num(hr.f0),
+        fmt_num(rms),
+        fmt_num(hr.thd_percent)
+    ));
+    if (hr.f0 - 50.0).abs() < 2.0 || (hr.f0 - 60.0).abs() < 2.0 {
+        let nominal = if (hr.f0 - 50.0).abs() < 2.0 { 50.0 } else { 60.0 };
+        out.summary.push(format!(
+            "Netzfrequenzabweichung: {} Hz ({} %).",
+            fmt_num(hr.f0 - nominal),
+            fmt_num(100.0 * (hr.f0 - nominal) / nominal)
+        ));
+    }
+    let orders: Vec<f64> = (1..=hr.amplitude.len()).map(|h| h as f64).collect();
+    let pct: Vec<f64> = hr.amplitude.iter().map(|a| 100.0 * a / a1).collect();
+    out.plots.push(PlotSpec::xy(
+        format!("Oberschwingungen – {}", sig.name),
+        "Ordnung",
+        "Anteil an der Grundschwingung [%]",
+        vec![Series::line("Harmonische", orders[1..].to_vec(), pct[1..].to_vec()).with_style(SeriesStyle::Bars)],
+    ));
+    let k = ((3.0 * sig.fs / hr.f0) as usize).min(x.len());
+    let short = Signal {
+        values: x[..k].to_vec(),
+        ..sig.clone()
+    };
+    out.plots.push(PlotSpec::xy(
+        format!("Kurvenform (3 Perioden) – {}", sig.name),
+        "Zeit [s]",
+        sig.y_label(),
+        vec![time_series_plot(&short, 4000)],
+    ));
+    out.data.push(DataBlock {
+        name: "Oberschwingungen".into(),
+        columns: vec![
+            ("Ordnung".into(), orders),
+            (format!("Scheitelwert [{u}]"), hr.amplitude.clone()),
+            ("Anteil [%]".into(), pct),
+        ],
+        chart: true,
+        log_y: false,
+    });
+    Ok(out)
+}
+
+#[derive(Clone, Debug)]
+pub struct PowerResult {
+    pub f0: f64,
+    pub u_rms: f64,
+    pub i_rms: f64,
+    pub p: f64,
+    pub s: f64,
+    pub q1: f64,
+    pub d: f64,
+    pub cos_phi1: f64,
+    pub phi1_deg: f64,
+    pub lambda: f64,
+    pub energy_wh: f64,
+}
+
+/// Leistung aus Spannung und Strom (gleiches Zeitraster, z. B. über `align_pair`).
+pub fn power_values(u: &[f64], i: &[f64], fs: f64) -> Result<PowerResult> {
+    let n = u.len().min(i.len());
+    ensure!(n >= 8, "Zu wenige Werte");
+    let (u, i) = (&u[..n], &i[..n]);
+    let hu = harmonic_analysis(u, fs, None, 1)?;
+    let hi = harmonic_analysis(i, fs, Some(hu.f0), 1)?;
+    let m = hu.samples.min(n);
+    let (us, is) = (&u[..m], &i[..m]);
+    let p = us.iter().zip(is).map(|(a, b)| a * b).sum::<f64>() / m as f64;
+    let u_rms = dsp::rms(us);
+    let i_rms = dsp::rms(is);
+    let s = u_rms * i_rms;
+    let (u1, i1) = (hu.complex[0], hi.complex[0]);
+    let phi = (u1 * i1.conj()).arg(); // Phasenverschiebung U gegenüber I
+    let s1 = u1.norm() * i1.norm() / 2.0;
+    let q1 = s1 * phi.sin();
+    let d = (s * s - p * p - q1 * q1).max(0.0).sqrt();
+    let pt: Vec<f64> = u.iter().zip(i).map(|(a, b)| a * b).collect();
+    let e = integrate::cumtrapz(&pt, 1.0 / fs).last().copied().unwrap_or(0.0) / 3600.0;
+    Ok(PowerResult {
+        f0: hu.f0,
+        u_rms,
+        i_rms,
+        p,
+        s,
+        q1,
+        d,
+        cos_phi1: phi.cos(),
+        phi1_deg: phi.to_degrees(),
+        lambda: if s > 0.0 { p / s } else { f64::NAN },
+        energy_wh: e,
+    })
+}
+
+pub fn power_analysis(u_sig: &Signal, i_sig: &Signal) -> Result<AnalysisOutput> {
+    ensure!((u_sig.fs - i_sig.fs).abs() < 1e-6 * u_sig.fs, "Spannung und Strom brauchen dieselbe Abtastrate");
+    let (u, qu, _) = si_values(u_sig);
+    let (i, qi, _) = si_values(i_sig);
+    let r = power_values(&u, &i, u_sig.fs)?;
+    let mut out = AnalysisOutput::new("Elektrische Größen", "Leistungsmessung", format!("{} / {}", u_sig.label(), i_sig.label()));
+    if qu != Quantity::Voltage || qi != Quantity::Current {
+        out.summary.push(format!(
+            "Achtung: Einheiten '{}' / '{}' sind nicht als Spannung/Strom erkannt – Werte wurden unverändert multipliziert.",
+            u_sig.unit, i_sig.unit
+        ));
+    }
+    out.tables.push(Table::key_values(
+        "Leistung",
+        vec![
+            ("Frequenz", r.f0.into(), "Hz"),
+            ("Spannung U_RMS", r.u_rms.into(), "V"),
+            ("Strom I_RMS", r.i_rms.into(), "A"),
+            ("Wirkleistung P", r.p.into(), "W"),
+            ("Scheinleistung S", r.s.into(), "VA"),
+            ("Grundschwingungs-Blindleistung Q₁", r.q1.into(), "var"),
+            ("Verzerrungsleistung D", r.d.into(), "var"),
+            ("Phasenwinkel φ₁ (U vor I)", r.phi1_deg.into(), "°"),
+            ("Verschiebungsfaktor cos φ₁", r.cos_phi1.into(), ""),
+            ("Leistungsfaktor λ = P/S", r.lambda.into(), ""),
+            ("Energie über Messdauer", r.energy_wh.into(), "Wh"),
+        ],
+    ));
+    out.summary.push(format!(
+        "P = {} W, S = {} VA, λ = {}, cos φ₁ = {} ({}).",
+        fmt_num(r.p),
+        fmt_num(r.s),
+        fmt_num(r.lambda),
+        fmt_num(r.cos_phi1),
+        if r.phi1_deg > 0.5 {
+            "induktiv"
+        } else if r.phi1_deg < -0.5 {
+            "kapazitiv"
+        } else {
+            "ohmsch"
+        }
+    ));
+    let fs = u_sig.fs;
+    let n = u.len().min(i.len());
+    let k = ((3.0 * fs / r.f0) as usize).min(n);
+    let t: Vec<f64> = (0..k).map(|j| u_sig.t0 + j as f64 / fs).collect();
+    let p: Vec<f64> = (0..k).map(|j| u[j] * i[j]).collect();
+    out.plots.push(PlotSpec::xy(
+        format!("Spannung (3 Perioden) – {}", u_sig.name),
+        "Zeit [s]",
+        "u [V]",
+        vec![Series::line("u(t)", t.clone(), u[..k].to_vec())],
+    ));
+    out.plots.push(PlotSpec::xy(
+        format!("Strom (3 Perioden) – {}", i_sig.name),
+        "Zeit [s]",
+        "i [A]",
+        vec![Series::line("i(t)", t.clone(), i[..k].to_vec())],
+    ));
+    out.plots
+        .push(PlotSpec::xy("Augenblicksleistung p(t) = u·i", "Zeit [s]", "p [W]", vec![Series::line("p(t)", t, p)]).with_hlines(vec![(r.p, "P".into())]));
+    Ok(out)
+}
+
+/// Restwelligkeit einer Gleichgröße (Netzteil, Batterie, DC-Zwischenkreis).
+pub fn ripple(sig: &Signal) -> AnalysisOutput {
+    let x = &sig.values;
+    let u = sig.unit.as_str();
+    let dc = dsp::mean(x);
+    let ac = dsp::detrend_constant(x);
+    let (lo, hi) = dsp::min_max(x);
+    let rms_ac = dsp::rms(&ac);
+    let sp = frequency::spectrum(x, sig.fs, crate::dsp::window::Window::Hann, 0);
+    let mut out = AnalysisOutput::new("Elektrische Größen", "Restwelligkeit (Ripple)", sig.label());
+    out.tables.push(Table::key_values(
+        "Restwelligkeit",
+        vec![
+            ("Gleichanteil", dc.into(), u),
+            ("Ripple Spitze-Spitze", (hi - lo).into(), u),
+            ("Ripple Effektivwert", rms_ac.into(), u),
+            ("Welligkeit (RMS / |DC|)", (100.0 * rms_ac / dc.abs()).into(), "%"),
+            ("Welligkeit (Spitze-Spitze / |DC|)", (100.0 * (hi - lo) / dc.abs()).into(), "%"),
+            ("Dominante Ripplefrequenz", sp.dominant_freq.into(), "Hz"),
+            ("Amplitude bei dieser Frequenz", sp.dominant_amp.into(), u),
+        ],
+    ));
+    out.summary.push(format!(
+        "DC = {} {u}, Ripple {} {u} Spitze-Spitze ({} %), dominant bei {} Hz.",
+        fmt_num(dc),
+        fmt_num(hi - lo),
+        fmt_num(100.0 * (hi - lo) / dc.abs()),
+        fmt_num(sp.dominant_freq)
+    ));
+    out.plots.push(
+        PlotSpec::xy(
+            format!("Signal mit Gleichanteil – {}", sig.name),
+            "Zeit [s]",
+            sig.y_label(),
+            vec![time_series_plot(sig, 4000)],
+        )
+        .with_hlines(vec![(dc, "DC".into())]),
+    );
+    out
+}
+
+/// Einschaltstrom: Spitzenwert, Verhältnis zum stationären Scheitelwert und
+/// Abklingzeit (Perioden-Effektivwert bleibt innerhalb ±10 % des Endwerts).
+pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
+    let x = &sig.values;
+    let n = x.len();
+    let tail = &x[n - (n / 5).max(2)..];
+    let f0 = f0.unwrap_or_else(|| fundamental(tail, sig.fs));
+    let win = if f0 > 0.0 { (sig.fs / f0).round() as usize } else { (0.01 * sig.fs) as usize }.clamp(2, n / 4);
+    let blocks: Vec<(f64, f64)> = x
+        .chunks(win)
+        .filter(|c| c.len() == win)
+        .enumerate()
+        .map(|(k, c)| (sig.t0 + (k * win + win / 2) as f64 / sig.fs, dsp::rms(c)))
+        .collect();
+    ensure!(blocks.len() >= 4, "Signal zu kurz für die Einschaltstrom-Auswertung");
+    let i_ss = dsp::rms(tail);
+    let (ipk_idx, _) = x
+        .iter()
+        .enumerate()
+        .fold((0usize, 0.0f64), |a, (i, v)| if v.abs() > a.1 { (i, v.abs()) } else { a });
+    let ipk = x[ipk_idx];
+    let t_pk = sig.t0 + ipk_idx as f64 / sig.fs;
+    let settle = blocks
+        .iter()
+        .rposition(|(_, r)| (r - i_ss).abs() > 0.1 * i_ss)
+        .map(|k| blocks.get(k + 1).map(|b| b.0).unwrap_or(f64::NAN));
+    let u = sig.unit.as_str();
+    let mut out = AnalysisOutput::new("Elektrische Größen", "Einschaltstrom", sig.label());
+    let ratio = ipk.abs() / (2f64.sqrt() * i_ss);
+    out.tables.push(Table::key_values(
+        "Einschaltstrom",
+        vec![
+            ("Spitzenwert", ipk.into(), u),
+            ("Zeitpunkt Spitzenwert", t_pk.into(), "s"),
+            ("Stationärer Effektivwert (letzte 20 %)", i_ss.into(), u),
+            ("Verhältnis Spitze / stationärer Scheitelwert", ratio.into(), ""),
+            ("Fensterlänge Effektivwert", (win as f64 / sig.fs).into(), "s"),
+            ("Max. Perioden-Effektivwert", blocks.iter().map(|b| b.1).fold(0.0, f64::max).into(), u),
+            (
+                "Abklingzeit bis ±10 % des Endwerts",
+                match settle {
+                    Some(t) => (t - sig.t0).into(),
+                    None => Value::Num(0.0),
+                },
+                "s",
+            ),
+        ],
+    ));
+    out.summary.push(format!(
+        "Einschaltspitze {} {u} = {}-facher stationärer Scheitelwert.",
+        fmt_num(ipk),
+        fmt_num(ratio)
+    ));
+    out.plots.push(PlotSpec::xy(
+        format!("Einschaltvorgang – {}", sig.name),
+        "Zeit [s]",
+        sig.y_label(),
+        vec![time_series_plot(sig, 4000)],
+    ));
+    out.plots.push(
+        PlotSpec::xy(
+            format!("Perioden-Effektivwert – {}", sig.name),
+            "Zeit [s]",
+            format!("Effektivwert [{u}]"),
+            vec![Series::line(
+                "RMS je Periode",
+                blocks.iter().map(|b| b.0).collect(),
+                blocks.iter().map(|b| b.1).collect(),
+            )],
+        )
+        .with_hlines(vec![(i_ss, "stationär".into())]),
+    );
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::PI;
+
+    #[test]
+    fn thd_of_known_signal() {
+        // 50 Hz, 325 V Scheitel + 5 % 3. + 3 % 5. Harmonische → THD = √(25+9) = 5,83 %
+        let fs = 10_000.0;
+        let x: Vec<f64> = (0..10_000)
+            .map(|k| {
+                let t = k as f64 / fs;
+                325.0 * ((2.0 * PI * 50.0 * t).sin() + 0.05 * (2.0 * PI * 150.0 * t).sin() + 0.03 * (2.0 * PI * 250.0 * t).sin())
+            })
+            .collect();
+        let h = harmonic_analysis(&x, fs, None, 50).unwrap();
+        assert!((h.f0 - 50.0).abs() < 0.01, "{}", h.f0);
+        assert!((h.amplitude[0] - 325.0).abs() < 0.5, "{}", h.amplitude[0]);
+        assert!((h.thd_percent - 34f64.sqrt()).abs() < 0.05, "{}", h.thd_percent);
+    }
+
+    #[test]
+    fn power_with_phase_shift() {
+        // 230 V / 10 A RMS, Strom eilt 30° nach → P = 1991,9 W, Q = 1150 var, cos φ = 0,866
+        let fs = 10_000.0;
+        let (u, i): (Vec<f64>, Vec<f64>) = (0..20_000)
+            .map(|k| {
+                let w = 2.0 * PI * 50.0 * k as f64 / fs;
+                (230.0 * 2f64.sqrt() * w.sin(), 10.0 * 2f64.sqrt() * (w - PI / 6.0).sin())
+            })
+            .unzip();
+        let r = power_values(&u, &i, fs).unwrap();
+        assert!((r.p - 1991.86).abs() < 2.0, "{}", r.p);
+        assert!((r.q1 - 1150.0).abs() < 2.0, "{}", r.q1);
+        assert!((r.cos_phi1 - 0.8660).abs() < 1e-3);
+        assert!((r.lambda - 0.8660).abs() < 1e-3);
+        assert!(r.d < 5.0);
+    }
+}

@@ -1,0 +1,241 @@
+//! Deskriptive Statistik je Kanal (Konfidenzintervall über Student-t).
+
+use crate::dsp::special::{percentile_sorted, sorted_copy, t_ppf};
+use crate::report::{AnalysisOutput, BoxStats, PlotSpec, Series, SeriesStyle, Table, Value};
+
+use super::Signal;
+
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    pub n: usize,
+    pub mean: f64,
+    pub median: f64,
+    pub min: f64,
+    pub max: f64,
+    pub variance: f64,
+    pub std: f64,
+    pub rms: f64,
+    pub peak_to_peak: f64,
+    pub skewness: f64,
+    pub kurtosis: f64,
+    pub energy: f64,
+    pub mad: f64,
+    pub iqr: f64,
+    pub cv: f64,
+    pub ci_lower: f64,
+    pub ci_upper: f64,
+    pub q01: f64,
+    pub q05: f64,
+    pub q25: f64,
+    pub q75: f64,
+    pub q95: f64,
+    pub q99: f64,
+}
+
+pub fn describe(x: &[f64], confidence: f64) -> Stats {
+    let s = sorted_copy(x);
+    let n = s.len();
+    if n == 0 {
+        return Stats {
+            mean: f64::NAN,
+            ..Default::default()
+        };
+    }
+    let nf = n as f64;
+    let mean = s.iter().sum::<f64>() / nf;
+    let m2 = s.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / nf;
+    let m3 = s.iter().map(|v| (v - mean).powi(3)).sum::<f64>() / nf;
+    let m4 = s.iter().map(|v| (v - mean).powi(4)).sum::<f64>() / nf;
+    let variance = if n > 1 { m2 * nf / (nf - 1.0) } else { 0.0 };
+    let std = variance.sqrt();
+    let median = percentile_sorted(&s, 50.0);
+    let mut dev: Vec<f64> = s.iter().map(|v| (v - median).abs()).collect();
+    dev.sort_by(|a, b| a.total_cmp(b));
+    let margin = if n > 1 && std > 0.0 {
+        std / nf.sqrt() * t_ppf((1.0 + confidence) / 2.0, nf - 1.0)
+    } else {
+        0.0
+    };
+    let q = |p| percentile_sorted(&s, p);
+    Stats {
+        n,
+        mean,
+        median,
+        min: s[0],
+        max: s[n - 1],
+        variance,
+        std,
+        rms: (s.iter().map(|v| v * v).sum::<f64>() / nf).sqrt(),
+        peak_to_peak: s[n - 1] - s[0],
+        skewness: if m2 > 0.0 { m3 / m2.powf(1.5) } else { 0.0 },
+        kurtosis: if m2 > 0.0 { m4 / (m2 * m2) - 3.0 } else { 0.0 },
+        energy: s.iter().map(|v| v * v).sum(),
+        mad: percentile_sorted(&dev, 50.0),
+        iqr: q(75.0) - q(25.0),
+        // Bei Wechselgrößen (Mittelwert ≈ 0) ist der Variationskoeffizient sinnlos
+        cv: if mean.abs() > 0.01 * std && mean != 0.0 { std / mean } else { f64::NAN },
+        ci_lower: mean - margin,
+        ci_upper: mean + margin,
+        q01: q(1.0),
+        q05: q(5.0),
+        q25: q(25.0),
+        q75: q(75.0),
+        q95: q(95.0),
+        q99: q(99.0),
+    }
+}
+
+impl Stats {
+    pub fn rows(&self) -> Vec<(&'static str, f64, bool)> {
+        // (Name, Wert, hat Einheit des Signals)
+        vec![
+            ("Anzahl Werte", self.n as f64, false),
+            ("Mittelwert", self.mean, true),
+            ("Median", self.median, true),
+            ("Minimum", self.min, true),
+            ("Maximum", self.max, true),
+            ("Spitze-Spitze", self.peak_to_peak, true),
+            ("Effektivwert (RMS)", self.rms, true),
+            ("Standardabweichung", self.std, true),
+            ("Varianz", self.variance, false),
+            ("Schiefe", self.skewness, false),
+            ("Exzess (Kurtosis − 3)", self.kurtosis, false),
+            ("Energie Σx²", self.energy, false),
+            ("MAD", self.mad, true),
+            ("IQR", self.iqr, true),
+            ("Variationskoeffizient", self.cv, false),
+            ("KI 95 % unten", self.ci_lower, true),
+            ("KI 95 % oben", self.ci_upper, true),
+            ("Quantil 1 %", self.q01, true),
+            ("Quantil 5 %", self.q05, true),
+            ("Quantil 95 %", self.q95, true),
+            ("Quantil 99 %", self.q99, true),
+        ]
+    }
+
+    pub fn box_stats(&self, sorted: &[f64]) -> BoxStats {
+        let lo_lim = self.q25 - 1.5 * self.iqr;
+        let hi_lim = self.q75 + 1.5 * self.iqr;
+        BoxStats {
+            min: self.min,
+            q1: self.q25,
+            median: self.median,
+            q3: self.q75,
+            max: self.max,
+            whisker_lo: sorted.iter().copied().find(|v| *v >= lo_lim).unwrap_or(self.min),
+            whisker_hi: sorted.iter().rev().copied().find(|v| *v <= hi_lim).unwrap_or(self.max),
+            mean: self.mean,
+        }
+    }
+}
+
+/// Statistik mehrerer Kanäle: Tabelle „Kennwert × Kanal“ (passt auch bei vielen
+/// Kennwerten auf eine Seite) und Boxplot.
+pub fn statistics_table(signals: &[Signal]) -> AnalysisOutput {
+    let mut out = AnalysisOutput::new("Statistik", "Statistische Kennwerte", "alle Kanäle");
+    let stats: Vec<Stats> = signals.iter().map(|s| describe(&s.values, 0.95)).collect();
+    let mut headers = vec!["Kennwert".to_string()];
+    headers.extend(signals.iter().map(|s| {
+        if s.unit.is_empty() {
+            s.name.clone()
+        } else {
+            format!("{} [{}]", s.name, s.unit)
+        }
+    }));
+    let mut t = Table {
+        title: "Statistik je Kanal".into(),
+        headers,
+        ..Default::default()
+    };
+    if let Some(first) = stats.first() {
+        for (ri, (name, _, _)) in first.rows().iter().enumerate() {
+            let mut row = vec![Value::Text(name.to_string())];
+            for st in &stats {
+                let v = st.rows()[ri].1;
+                row.push(if ri == 0 { Value::Int(v as i64) } else { Value::Num(v) });
+            }
+            t.rows.push(row);
+        }
+    }
+    out.tables.push(t);
+    let items = signals
+        .iter()
+        .zip(&stats)
+        .map(|(s, st)| (s.name.clone(), st.box_stats(&sorted_copy(&s.values))))
+        .collect();
+    out.plots.push(PlotSpec::Boxes {
+        title: "Boxplot je Kanal".into(),
+        y_label: "Wert".into(),
+        items,
+    });
+    out
+}
+
+/// Verteilung eines Signals: Histogramm und Q-Q-Plot gegen Normalverteilung.
+pub fn distribution(sig: &Signal, bins: usize) -> AnalysisOutput {
+    let mut out = AnalysisOutput::new("Statistik", "Verteilung", &sig.name);
+    let s = sorted_copy(&sig.values);
+    let st = describe(&sig.values, 0.95);
+    let bins = bins.max(5);
+    let (lo, hi) = (st.min, st.max);
+    let w = if hi > lo { (hi - lo) / bins as f64 } else { 1.0 };
+    let mut counts = vec![0.0; bins];
+    for v in &s {
+        let b = (((v - lo) / w) as usize).min(bins - 1);
+        counts[b] += 1.0;
+    }
+    let centers: Vec<f64> = (0..bins).map(|i| lo + (i as f64 + 0.5) * w).collect();
+    out.plots.push(PlotSpec::xy(
+        format!("Histogramm – {}", sig.name),
+        sig.y_label(),
+        "Häufigkeit",
+        vec![Series::line("Häufigkeit", centers, counts).with_style(SeriesStyle::Bars)],
+    ));
+    // Q-Q: theoretische Quantile (Filliben) gegen geordnete Werte
+    let n = s.len();
+    let step = (n / 2000).max(1);
+    let (mut qx, mut qy) = (Vec::new(), Vec::new());
+    for i in (0..n).step_by(step) {
+        let p = (i as f64 + 1.0 - 0.3175) / (n as f64 + 0.365);
+        qx.push(crate::dsp::special::norm_ppf(p));
+        qy.push(s[i]);
+    }
+    let line_x = vec![-4.0, 4.0];
+    let line_y = vec![st.mean - 4.0 * st.std, st.mean + 4.0 * st.std];
+    out.plots.push(PlotSpec::xy(
+        format!("Q-Q-Plot (Normalverteilung) – {}", sig.name),
+        "Theoretische Quantile",
+        "Geordnete Werte",
+        vec![
+            Series::line("Messwerte", qx, qy).with_style(SeriesStyle::Points),
+            Series::line("Normalverteilung", line_x, line_y),
+        ],
+    ));
+    out.summary.push(format!(
+        "Schiefe {} / Exzess {} – {}",
+        crate::report::fmt_num(st.skewness),
+        crate::report::fmt_num(st.kurtosis),
+        if st.skewness.abs() < 0.5 && st.kurtosis.abs() < 1.0 {
+            "annähernd normalverteilt"
+        } else {
+            "deutlich nicht normalverteilt"
+        }
+    ));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn basic_stats() {
+        let s = describe(&[1.0, 2.0, 3.0, 4.0, 5.0], 0.95);
+        assert_eq!(s.mean, 3.0);
+        assert_eq!(s.median, 3.0);
+        assert!((s.std - 1.5811388).abs() < 1e-6);
+        assert!((s.ci_upper - 4.963243).abs() < 1e-5); // scipy: 3 + 0.7071*2.776
+        assert_eq!(s.iqr, 2.0);
+        assert_eq!(s.skewness, 0.0);
+    }
+}

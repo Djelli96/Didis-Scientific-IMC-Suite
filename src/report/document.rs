@@ -1,0 +1,225 @@
+//! Berichtsinhalt: Metadaten + Analyseergebnisse, aufbereitet als Folge von
+//! [`Block`]s. PDF und Word setzen diese Blöcke fortlaufend, PowerPoint und Excel
+//! greifen direkt auf die Abschnitte zu.
+
+use anyhow::Result;
+
+use super::model::{AnalysisOutput, PlotSpec, Table, Value};
+use super::plots;
+
+#[derive(Clone, Debug, Default)]
+pub struct ReportMeta {
+    pub title: String,
+    pub subtitle: String,
+    pub author: String,
+    pub company: String,
+    pub project: String,
+    pub test_object: String,
+    pub date: String,
+    pub comment: String,
+}
+
+impl ReportMeta {
+    /// Kennwerte für das Deckblatt (nur ausgefüllte Felder).
+    pub fn rows(&self) -> Vec<(String, String)> {
+        [
+            ("Projekt", &self.project),
+            ("Prüfling / Messobjekt", &self.test_object),
+            ("Bearbeiter", &self.author),
+            ("Firma / Abteilung", &self.company),
+            ("Datum", &self.date),
+            ("Bemerkung", &self.comment),
+        ]
+        .into_iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ReportOptions {
+    pub include_plots: bool,
+    /// Höchstzahl Tabellenzeilen im Fließtext-Bericht (PDF/Word)
+    pub max_table_rows: usize,
+    /// Bildgröße in Pixeln
+    pub image_size: (u32, u32),
+}
+
+impl Default for ReportOptions {
+    fn default() -> Self {
+        Self {
+            include_plots: true,
+            max_table_rows: 150,
+            image_size: (plots::WIDTH, plots::HEIGHT),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ReportData {
+    pub meta: ReportMeta,
+    /// Beschreibung der Datengrundlage (Dateien, Kanäle, Abtastraten)
+    pub sources: Vec<Table>,
+    pub sections: Vec<AnalysisOutput>,
+    pub options: ReportOptions,
+}
+
+/// Ein gerendertes Diagramm.
+#[derive(Clone, Debug)]
+pub struct Figure {
+    pub png: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub caption: String,
+}
+
+#[derive(Clone, Debug)]
+pub enum Block {
+    /// Ebene 1 = Kapitel, 2 = Unterkapitel
+    Heading(u8, String),
+    Paragraph(String),
+    Bullets(Vec<String>),
+    Table(Table),
+    Figure(usize),
+    PageBreak,
+}
+
+/// Fertig aufbereiteter Bericht: Blöcke + gerenderte Abbildungen.
+pub struct Composed {
+    pub blocks: Vec<Block>,
+    pub figures: Vec<Figure>,
+    /// Abbildungen je Abschnitt (Index in `figures`), parallel zu `ReportData::sections`
+    pub section_figures: Vec<Vec<usize>>,
+}
+
+/// Kapitel in Reihenfolge ihres ersten Auftretens; Abschnitte gleichen Kapitels gruppiert.
+pub fn chapters(data: &ReportData) -> Vec<(String, Vec<usize>)> {
+    let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+    for (i, s) in data.sections.iter().enumerate() {
+        match out.iter_mut().find(|c| c.0 == s.section) {
+            Some(c) => c.1.push(i),
+            None => out.push((s.section.clone(), vec![i])),
+        }
+    }
+    out
+}
+
+pub fn section_title(s: &AnalysisOutput) -> String {
+    if s.channel.is_empty() {
+        s.title.clone()
+    } else {
+        format!("{} – {}", s.title, s.channel)
+    }
+}
+
+/// Kürzt eine Tabelle auf `max` Zeilen (mit Hinweis).
+pub fn truncate_table(t: &Table, max: usize) -> Table {
+    if t.rows.len() <= max {
+        return t.clone();
+    }
+    let mut c = t.clone();
+    c.rows.truncate(max);
+    let note = format!("Gekürzt: {} von {} Zeilen dargestellt (vollständig im Excel-Export).", max, t.rows.len());
+    c.note = Some(match &t.note {
+        Some(n) => format!("{n} {note}"),
+        None => note,
+    });
+    c
+}
+
+/// Rendert alle Diagramme (parallel) und erzeugt die Blockfolge.
+pub fn compose(data: &ReportData) -> Result<Composed> {
+    let (w, h) = data.options.image_size;
+    // Diagramme parallel rendern – bei vielen Abschnitten deutlich schneller
+    let specs: Vec<(usize, &PlotSpec)> = if data.options.include_plots {
+        data.sections
+            .iter()
+            .enumerate()
+            .flat_map(|(i, s)| s.plots.iter().map(move |p| (i, p)))
+            .collect()
+    } else {
+        vec![]
+    };
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
+    let chunk = specs.len().div_ceil(threads).max(1);
+    let rendered: Vec<Result<Vec<u8>>> = std::thread::scope(|sc| {
+        let handles: Vec<_> = specs
+            .chunks(chunk)
+            .map(|part| sc.spawn(move || part.iter().map(|(_, p)| plots::render_png(p, w, h)).collect::<Vec<_>>()))
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|hd| hd.join().unwrap_or_else(|_| vec![Err(anyhow::anyhow!("Diagramm-Thread abgebrochen"))]))
+            .collect()
+    });
+    let mut figures = Vec::new();
+    let mut section_figures = vec![Vec::new(); data.sections.len()];
+    for ((sec, spec), png) in specs.iter().zip(rendered) {
+        let png = png?;
+        let n = figures.len() + 1;
+        section_figures[*sec].push(figures.len());
+        figures.push(Figure {
+            png,
+            width: w,
+            height: h,
+            caption: format!("Abbildung {n}: {}", spec.title()),
+        });
+    }
+
+    let mut blocks = Vec::new();
+    let mut chapter_no = 0;
+    if !data.sources.is_empty() {
+        chapter_no += 1;
+        blocks.push(Block::Heading(1, format!("{chapter_no} Datengrundlage")));
+        for t in &data.sources {
+            blocks.push(Block::Table(truncate_table(t, data.options.max_table_rows)));
+        }
+    }
+    for (name, idx) in chapters(data) {
+        chapter_no += 1;
+        blocks.push(Block::Heading(1, format!("{chapter_no} {name}")));
+        for (k, i) in idx.iter().enumerate() {
+            let s = &data.sections[*i];
+            blocks.push(Block::Heading(2, format!("{chapter_no}.{} {}", k + 1, section_title(s))));
+            if !s.summary.is_empty() {
+                blocks.push(Block::Bullets(s.summary.clone()));
+            }
+            for t in &s.tables {
+                if !t.rows.is_empty() {
+                    blocks.push(Block::Table(truncate_table(t, data.options.max_table_rows)));
+                }
+            }
+            for f in &section_figures[*i] {
+                blocks.push(Block::Figure(*f));
+            }
+        }
+    }
+    Ok(Composed {
+        blocks,
+        figures,
+        section_figures,
+    })
+}
+
+/// Tabellenzelle als Text.
+pub fn cell(v: &Value) -> String {
+    v.display()
+}
+
+/// XML-Sonderzeichen maskieren (DOCX/PPTX) und unzulässige Steuerzeichen entfernen.
+pub fn xml_escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => o.push_str("&amp;"),
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            '"' => o.push_str("&quot;"),
+            '\'' => o.push_str("&apos;"),
+            c if (c as u32) < 0x20 && c != '\t' && c != '\n' && c != '\r' => {}
+            c => o.push(c),
+        }
+    }
+    o
+}

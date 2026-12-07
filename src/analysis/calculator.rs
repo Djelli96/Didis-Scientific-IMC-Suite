@@ -1,0 +1,389 @@
+//! Kanal-Rechner: berechnet neue Kanäle aus Formeln, z. B.
+//! `[Spannung L1] * [Strom L1]`, `sqrt(ax^2 + ay^2 + az^2)` oder `(p - 1.013) * 100`.
+//!
+//! Kanäle werden über ihren Namen angesprochen – in eckigen Klammern, wenn der Name
+//! Leerzeichen oder Sonderzeichen enthält. Der erste verwendete Kanal bestimmt das
+//! Zeitraster; alle anderen werden bei Bedarf linear darauf interpoliert.
+
+use anyhow::{Result, anyhow, bail, ensure};
+
+use crate::data::{Channel, Dataset, XAxis};
+use crate::dsp;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Tok {
+    Num(f64),
+    Ident(String),
+    Chan(String),
+    Op(char),
+    LParen,
+    RParen,
+    Comma,
+}
+
+fn lex(s: &str) -> Result<Vec<Tok>> {
+    let c: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    let mut out = Vec::new();
+    while i < c.len() {
+        let ch = c[i];
+        match ch {
+            ' ' | '\t' => i += 1,
+            '+' | '-' | '*' | '/' | '^' => {
+                out.push(Tok::Op(ch));
+                i += 1;
+            }
+            '(' => {
+                out.push(Tok::LParen);
+                i += 1;
+            }
+            ')' => {
+                out.push(Tok::RParen);
+                i += 1;
+            }
+            ',' | ';' => {
+                out.push(Tok::Comma);
+                i += 1;
+            }
+            '[' => {
+                let end = c[i + 1..].iter().position(|&x| x == ']').ok_or_else(|| anyhow!("']' fehlt"))?;
+                out.push(Tok::Chan(c[i + 1..i + 1 + end].iter().collect::<String>().trim().to_string()));
+                i += end + 2;
+            }
+            d if d.is_ascii_digit() || d == '.' => {
+                let st = i;
+                while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.') {
+                    i += 1;
+                }
+                if i < c.len() && (c[i] == 'e' || c[i] == 'E') {
+                    let save = i;
+                    i += 1;
+                    if i < c.len() && (c[i] == '+' || c[i] == '-') {
+                        i += 1;
+                    }
+                    if i < c.len() && c[i].is_ascii_digit() {
+                        while i < c.len() && c[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    } else {
+                        i = save;
+                    }
+                }
+                let t: String = c[st..i].iter().collect();
+                out.push(Tok::Num(t.parse().map_err(|_| anyhow!("Ungültige Zahl '{t}'"))?));
+            }
+            a if a.is_alphanumeric() || a == '_' => {
+                let st = i;
+                while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_' || c[i] == '.') {
+                    i += 1;
+                }
+                out.push(Tok::Ident(c[st..i].iter().collect()));
+            }
+            _ => bail!("Unerwartetes Zeichen '{ch}'"),
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Debug)]
+enum Expr {
+    Num(f64),
+    Chan(String),
+    Neg(Box<Expr>),
+    Bin(char, Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
+}
+
+struct Parser {
+    t: Vec<Tok>,
+    p: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Tok> {
+        self.t.get(self.p)
+    }
+    fn next(&mut self) -> Option<Tok> {
+        let t = self.t.get(self.p).cloned();
+        self.p += 1;
+        t
+    }
+    fn expr(&mut self) -> Result<Expr> {
+        let mut l = self.term()?;
+        while let Some(Tok::Op(o @ ('+' | '-'))) = self.peek().cloned() {
+            self.p += 1;
+            l = Expr::Bin(o, Box::new(l), Box::new(self.term()?));
+        }
+        Ok(l)
+    }
+    fn term(&mut self) -> Result<Expr> {
+        let mut l = self.unary()?;
+        while let Some(Tok::Op(o @ ('*' | '/'))) = self.peek().cloned() {
+            self.p += 1;
+            l = Expr::Bin(o, Box::new(l), Box::new(self.unary()?));
+        }
+        Ok(l)
+    }
+    fn unary(&mut self) -> Result<Expr> {
+        match self.peek() {
+            Some(Tok::Op('-')) => {
+                self.p += 1;
+                Ok(Expr::Neg(Box::new(self.unary()?)))
+            }
+            Some(Tok::Op('+')) => {
+                self.p += 1;
+                self.unary()
+            }
+            _ => self.power(),
+        }
+    }
+    fn power(&mut self) -> Result<Expr> {
+        let base = self.atom()?;
+        if let Some(Tok::Op('^')) = self.peek() {
+            self.p += 1;
+            return Ok(Expr::Bin('^', Box::new(base), Box::new(self.unary()?)));
+        }
+        Ok(base)
+    }
+    fn atom(&mut self) -> Result<Expr> {
+        match self.next() {
+            Some(Tok::Num(v)) => Ok(Expr::Num(v)),
+            Some(Tok::Chan(n)) => Ok(Expr::Chan(n)),
+            Some(Tok::LParen) => {
+                let e = self.expr()?;
+                ensure!(self.next() == Some(Tok::RParen), "')' fehlt");
+                Ok(e)
+            }
+            Some(Tok::Ident(name)) => {
+                if let Some(Tok::LParen) = self.peek() {
+                    self.p += 1;
+                    let mut args = Vec::new();
+                    if self.peek() != Some(&Tok::RParen) {
+                        loop {
+                            args.push(self.expr()?);
+                            match self.next() {
+                                Some(Tok::Comma) => continue,
+                                Some(Tok::RParen) => break,
+                                _ => bail!("',' oder ')' erwartet in {name}(…)"),
+                            }
+                        }
+                    } else {
+                        self.p += 1;
+                    }
+                    Ok(Expr::Call(name.to_lowercase(), args))
+                } else {
+                    Ok(Expr::Chan(name))
+                }
+            }
+            Some(t) => bail!("Unerwartet: {t:?}"),
+            None => bail!("Formel unvollständig"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Val {
+    S(f64),
+    V(Vec<f64>),
+}
+
+struct Ctx<'a> {
+    ds: &'a Dataset,
+    base: Option<Channel>,
+}
+
+impl Ctx<'_> {
+    fn channel(&mut self, name: &str) -> Result<Val> {
+        let lname = name.to_lowercase();
+        if let Some(ch) = self.ds.find(name).or_else(|| self.ds.find_loose(name)) {
+            let Some(base) = &self.base else {
+                self.base = Some(ch.clone());
+                return Ok(Val::V(ch.values.clone()));
+            };
+            let same = ch.len() == base.len() && ch.x == base.x;
+            if same {
+                return Ok(Val::V(ch.values.clone()));
+            }
+            let xs = ch.x_values();
+            Ok(Val::V(
+                base.x_values()
+                    .iter()
+                    .map(|t| {
+                        if *t < xs[0] || *t > xs[xs.len() - 1] {
+                            f64::NAN
+                        } else {
+                            dsp::interp(*t, &xs, &ch.values)
+                        }
+                    })
+                    .collect(),
+            ))
+        } else {
+            match lname.as_str() {
+                "pi" => Ok(Val::S(std::f64::consts::PI)),
+                "e" => Ok(Val::S(std::f64::consts::E)),
+                "g0" => Ok(Val::S(super::quantity::G0)),
+                "t" | "zeit" => {
+                    let base = self.base.as_ref().ok_or_else(|| anyhow!("'t' braucht vorher einen Kanal in der Formel"))?;
+                    Ok(Val::V(base.x_values()))
+                }
+                _ => bail!("Unbekannter Kanal oder Name '{name}'"),
+            }
+        }
+    }
+
+    fn eval(&mut self, e: &Expr) -> Result<Val> {
+        Ok(match e {
+            Expr::Num(v) => Val::S(*v),
+            Expr::Chan(n) => self.channel(n)?,
+            Expr::Neg(a) => map1(self.eval(a)?, |x| -x),
+            Expr::Bin(op, a, b) => {
+                let (a, b) = (self.eval(a)?, self.eval(b)?);
+                let f: fn(f64, f64) -> f64 = match op {
+                    '+' => |x, y| x + y,
+                    '-' => |x, y| x - y,
+                    '*' => |x, y| x * y,
+                    '/' => |x, y| x / y,
+                    _ => f64::powf,
+                };
+                map2(a, b, f)?
+            }
+            Expr::Call(name, args) => {
+                let vals: Vec<Val> = args.iter().map(|a| self.eval(a)).collect::<Result<_>>()?;
+                let one = |vals: &[Val]| -> Result<Val> {
+                    ensure!(vals.len() == 1, "{name}() erwartet ein Argument");
+                    Ok(vals[0].clone())
+                };
+                match name.as_str() {
+                    "abs" => map1(one(&vals)?, f64::abs),
+                    "sqrt" => map1(one(&vals)?, f64::sqrt),
+                    "sin" => map1(one(&vals)?, f64::sin),
+                    "cos" => map1(one(&vals)?, f64::cos),
+                    "tan" => map1(one(&vals)?, f64::tan),
+                    "exp" => map1(one(&vals)?, f64::exp),
+                    "ln" => map1(one(&vals)?, f64::ln),
+                    "log" | "log10" => map1(one(&vals)?, f64::log10),
+                    "db" => map1(one(&vals)?, |x| 20.0 * x.abs().log10()),
+                    "sign" => map1(one(&vals)?, f64::signum),
+                    "min" | "max" | "atan2" | "pow" => {
+                        ensure!(vals.len() == 2, "{name}() erwartet zwei Argumente");
+                        let f: fn(f64, f64) -> f64 = match name.as_str() {
+                            "min" => f64::min,
+                            "max" => f64::max,
+                            "atan2" => f64::atan2,
+                            _ => f64::powf,
+                        };
+                        map2(vals[0].clone(), vals[1].clone(), f)?
+                    }
+                    // Funktionen über den ganzen Kanal
+                    "mean" => Val::S(dsp::mean(&vec_of(one(&vals)?))),
+                    "rms" => Val::S(dsp::rms(&vec_of(one(&vals)?))),
+                    "detrend" => Val::V(dsp::detrend_constant(&vec_of(one(&vals)?))),
+                    "diff" | "integral" => {
+                        let base = self.base.as_ref().ok_or_else(|| anyhow!("{name}() braucht einen Kanal"))?;
+                        let dt = base.dx().ok_or_else(|| anyhow!("Abtastschritt unbekannt"))?;
+                        let v = vec_of(one(&vals)?);
+                        Val::V(if name == "diff" {
+                            dsp::integrate::derivative(&v, dt)
+                        } else {
+                            dsp::integrate::cumtrapz(&v, dt)
+                        })
+                    }
+                    _ => bail!("Unbekannte Funktion '{name}'"),
+                }
+            }
+        })
+    }
+}
+
+fn vec_of(v: Val) -> Vec<f64> {
+    match v {
+        Val::S(s) => vec![s],
+        Val::V(v) => v,
+    }
+}
+
+fn map1(v: Val, f: impl Fn(f64) -> f64) -> Val {
+    match v {
+        Val::S(s) => Val::S(f(s)),
+        Val::V(v) => Val::V(v.into_iter().map(f).collect()),
+    }
+}
+
+fn map2(a: Val, b: Val, f: fn(f64, f64) -> f64) -> Result<Val> {
+    Ok(match (a, b) {
+        (Val::S(x), Val::S(y)) => Val::S(f(x, y)),
+        (Val::V(x), Val::S(y)) => Val::V(x.into_iter().map(|v| f(v, y)).collect()),
+        (Val::S(x), Val::V(y)) => Val::V(y.into_iter().map(|v| f(x, v)).collect()),
+        (Val::V(x), Val::V(y)) => {
+            ensure!(x.len() == y.len(), "Kanäle unterschiedlich lang ({} / {})", x.len(), y.len());
+            Val::V(x.into_iter().zip(y).map(|(a, b)| f(a, b)).collect())
+        }
+    })
+}
+
+/// Berechnet einen neuen Kanal aus `formula`.
+pub fn compute(ds: &Dataset, formula: &str, name: &str, unit: &str) -> Result<Channel> {
+    let toks = lex(formula)?;
+    ensure!(!toks.is_empty(), "Formel ist leer");
+    let mut p = Parser { t: toks, p: 0 };
+    let e = p.expr()?;
+    ensure!(p.p == p.t.len(), "Unerwarteter Rest in der Formel ab Position {}", p.p + 1);
+    let mut ctx = Ctx { ds, base: None };
+    let v = ctx.eval(&e)?;
+    let base = ctx.base.ok_or_else(|| anyhow!("Die Formel verwendet keinen Kanal"))?;
+    let values = match v {
+        Val::V(v) => v,
+        Val::S(s) => vec![s; base.len()],
+    };
+    Ok(Channel {
+        name: name.to_string(),
+        unit: unit.to_string(),
+        comment: format!("berechnet: {formula}"),
+        values,
+        x: match &base.x {
+            XAxis::Uniform { dx, x0 } => XAxis::Uniform { dx: *dx, x0: *x0 },
+            XAxis::Explicit(x) => XAxis::Explicit(x.clone()),
+        },
+        x_is_time: base.x_is_time,
+        x_unit: base.x_unit.clone(),
+        source_x_unit: base.source_x_unit.clone(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ch(name: &str, v: Vec<f64>) -> Channel {
+        Channel {
+            name: name.into(),
+            unit: "V".into(),
+            comment: String::new(),
+            values: v,
+            x: XAxis::Uniform { dx: 0.001, x0: 0.0 },
+            x_is_time: true,
+            x_unit: "s".into(),
+            source_x_unit: "ms".into(),
+        }
+    }
+
+    #[test]
+    fn formulas() {
+        let ds = Dataset {
+            channels: vec![
+                ch("Spannung L1", vec![1.0, 2.0, 3.0]),
+                ch("ax", vec![3.0, 0.0, 1.0]),
+                ch("ay", vec![4.0, 1.0, 0.0]),
+            ],
+            ..Default::default()
+        };
+        let c = compute(&ds, "[Spannung L1] * 2 + 1", "y", "V").unwrap();
+        assert_eq!(c.values, vec![3.0, 5.0, 7.0]);
+        let c = compute(&ds, "sqrt(ax^2 + ay^2)", "betrag", "g").unwrap();
+        assert_eq!(c.values, vec![5.0, 1.0, 1.0]);
+        let c = compute(&ds, "-2^2 + ax * 2 - mean(ay) * 0", "z", "").unwrap();
+        assert_eq!(c.values, vec![2.0, -4.0, -2.0]);
+        assert!(compute(&ds, "foo + 1", "x", "").is_err());
+        assert!(compute(&ds, "1 + 2", "x", "").is_err());
+    }
+}

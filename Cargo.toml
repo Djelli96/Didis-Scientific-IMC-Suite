@@ -1,0 +1,49 @@
+[package]
+name = "scientific_suite"
+version = "0.1.0"
+edition = "2024"
+description = "Didi's Scientific IMC Suite – Auswertung von imc-Messdaten: RAW-Import, Signalanalyse und Berichte (PDF/DOCX/PPTX/XLSX)"
+license = "Apache-2.0"
+repository = "https://github.com/Djelli96/Didi-s-Scientific-IMC-Suite"
+readme = "README.md"
+
+[lib]
+name = "scientific_suite"
+path = "src/lib.rs"
+
+[[bin]]
+name = "scientific_suite"
+path = "src/main.rs"
+
+# Diagnose-Werkzeug: zeigt den Aufbau einer IMC-RAW-Datei (Keys, Einheiten, dx, Faktor/Offset)
+[[bin]]
+name = "imc-info"
+path = "src/bin/imc_info.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+calamine = "0.40.0"
+chrono = "0.4.45"
+eframe = "0.38.0"
+egui_plot = "0.39.0"
+encoding_rs = "0.8.44"
+flate2 = "1.1.11"
+image = "0.25.10"
+num-complex = "0.4.6"
+plotters = "0.3.7"
+rfd = "0.18.0"
+rust_xlsxwriter = "0.105.0"
+rustfft = "6.4.1"
+thiserror = "2.0.21"
+zip = "9.9.0"
+
+# DSP-Code ist im Debug-Build sonst sehr langsam
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"

@@ -1,0 +1,267 @@
+//! Interaktive Anzeige von [`PlotSpec`]s mit egui_plot (Zoom, Verschieben, Legende).
+//! Heatmaps (Spektrogramm, Wavelet, Korrelationsmatrix) werden als Textur gezeichnet.
+
+use std::collections::HashMap;
+
+use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
+use egui_plot::{Bar, BarChart, BoxElem, BoxPlot, BoxSpread, GridMark, HLine, Legend, Line, Plot, PlotImage, PlotPoint, PlotPoints, Points, Text, VLine};
+
+use crate::report::model::{PlotSpec, SeriesStyle, fmt_num};
+use crate::report::plots::{DIVERGING, VIRIDIS, lerp_color};
+
+/// Texturen für Heatmaps, je Diagramm-ID.
+#[derive(Default)]
+pub struct Textures {
+    map: HashMap<String, TextureHandle>,
+}
+
+impl Textures {
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
+}
+
+fn tf(v: f64, log: bool) -> f64 {
+    if log { if v > 0.0 { v.log10() } else { f64::NAN } } else { v }
+}
+
+fn axis_fmt(log: bool) -> impl Fn(GridMark, &std::ops::RangeInclusive<f64>) -> String {
+    move |m: GridMark, _r: &std::ops::RangeInclusive<f64>| if log { fmt_num(10f64.powf(m.value)) } else { fmt_num(m.value) }
+}
+
+fn color(c: plotters::style::RGBColor) -> Color32 {
+    Color32::from_rgb(c.0, c.1, c.2)
+}
+
+/// Zeigt ein Diagramm. `id` muss innerhalb der Ansicht eindeutig sein.
+pub fn show(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Textures, height: f32) {
+    ui.label(egui::RichText::new(spec.title()).strong());
+    match spec {
+        PlotSpec::Xy {
+            x_label,
+            y_label,
+            series,
+            log_x,
+            log_y,
+            vlines,
+            hlines,
+            ..
+        } => {
+            let (lx, ly) = (*log_x, *log_y);
+            let mut plot = Plot::new(id.to_string())
+                .height(height)
+                .x_axis_label(x_label.clone())
+                .y_axis_label(y_label.clone())
+                .x_axis_formatter(axis_fmt(lx))
+                .y_axis_formatter(axis_fmt(ly));
+            if series.len() > 1 || !vlines.is_empty() {
+                plot = plot.legend(Legend::default());
+            }
+            plot.show(ui, |pu| {
+                for s in series {
+                    let pts: Vec<[f64; 2]> =
+                        s.x.iter()
+                            .zip(&s.y)
+                            .map(|(x, y)| [tf(*x, lx), tf(*y, ly)])
+                            .filter(|p| p[0].is_finite() && p[1].is_finite())
+                            .collect();
+                    match s.style {
+                        SeriesStyle::Line => pu.line(Line::new(s.name.clone(), PlotPoints::from(pts)).width(1.5)),
+                        SeriesStyle::Points => pu.points(Points::new(s.name.clone(), PlotPoints::from(pts)).radius(3.0)),
+                        SeriesStyle::Bars | SeriesStyle::Stems => {
+                            let mut xs: Vec<f64> = pts.iter().map(|p| p[0]).collect();
+                            xs.sort_by(|a, b| a.total_cmp(b));
+                            let step = xs.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > 0.0).fold(f64::INFINITY, f64::min);
+                            let step = if step.is_finite() { step } else { 1.0 };
+                            let w = if s.style == SeriesStyle::Bars { 0.8 * step } else { 0.15 * step };
+                            let bars: Vec<Bar> = pts.iter().map(|p| Bar::new(p[0], p[1]).width(w)).collect();
+                            pu.bar_chart(BarChart::new(s.name.clone(), bars));
+                        }
+                    }
+                }
+                for (v, label) in vlines {
+                    let v = tf(*v, lx);
+                    if v.is_finite() {
+                        pu.vline(VLine::new(label.clone(), v).color(Color32::from_rgb(200, 40, 40)).width(1.0));
+                    }
+                }
+                for (v, label) in hlines {
+                    let v = tf(*v, ly);
+                    if v.is_finite() {
+                        pu.hline(HLine::new(label.clone(), v).color(Color32::from_rgb(200, 40, 40)).width(1.5));
+                    }
+                }
+            });
+        }
+        PlotSpec::Heatmap {
+            x_label,
+            y_label,
+            z_label,
+            x,
+            y,
+            z,
+            log_y,
+            ..
+        } => {
+            let ly = *log_y;
+            let rows: Vec<usize> = (0..y.len()).filter(|&i| !ly || y[i] > 0.0).collect();
+            if x.is_empty() || rows.is_empty() {
+                ui.label("Keine darstellbaren Daten");
+                return;
+            }
+            let (zmin, zmax) = z
+                .iter()
+                .flatten()
+                .filter(|v| v.is_finite())
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |a, v| (a.0.min(*v), a.1.max(*v)));
+            let span = if zmax > zmin { zmax - zmin } else { 1.0 };
+            let key = format!("{id}-heat");
+            let tex = textures
+                .map
+                .entry(key)
+                .or_insert_with(|| {
+                    let (w, h) = (x.len(), rows.len());
+                    let mut img = ColorImage::new([w, h], vec![Color32::BLACK; w * h]);
+                    for (r, &i) in rows.iter().enumerate() {
+                        for j in 0..w {
+                            let v = z[i].get(j).copied().unwrap_or(f64::NAN);
+                            // Bildzeile 0 ist oben → höchste Frequenz oben
+                            img.pixels_mut()[(h - 1 - r) * w + j] = if v.is_finite() {
+                                color(lerp_color(&VIRIDIS, (v - zmin) / span))
+                            } else {
+                                Color32::GRAY
+                            };
+                        }
+                    }
+                    ui.ctx().load_texture(format!("{id}-tex"), img, TextureOptions::NEAREST)
+                })
+                .clone();
+            let ys: Vec<f64> = rows.iter().map(|&i| tf(y[i], ly)).collect();
+            let (x0, x1) = (x[0], x[x.len() - 1]);
+            let (y0, y1) = (ys[0], ys[ys.len() - 1]);
+            let dx = if x.len() > 1 { (x1 - x0) / (x.len() - 1) as f64 } else { 1.0 };
+            let dy = if ys.len() > 1 { (y1 - y0) / (ys.len() - 1) as f64 } else { 1.0 };
+            let size = egui::vec2((x1 - x0 + dx) as f32, (y1 - y0 + dy) as f32);
+            let center = PlotPoint::new((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            ui.horizontal(|ui| {
+                ui.label(format!("{z_label}:"));
+                ui.label(fmt_num(zmin));
+                colorbar(ui, &VIRIDIS);
+                ui.label(fmt_num(zmax));
+            });
+            Plot::new(id.to_string())
+                .height(height)
+                .x_axis_label(x_label.clone())
+                .y_axis_label(y_label.clone())
+                .y_axis_formatter(axis_fmt(ly))
+                .show(ui, |pu| pu.image(PlotImage::new("Heatmap", tex.id(), center, size)));
+        }
+        PlotSpec::Boxes { y_label, items, .. } => {
+            let names: Vec<String> = items.iter().map(|i| i.0.clone()).collect();
+            Plot::new(id.to_string())
+                .height(height)
+                .y_axis_label(y_label.clone())
+                .x_axis_formatter(move |m, _| {
+                    if (m.value - m.value.round()).abs() < 1e-9 {
+                        names.get(m.value.round() as usize).cloned().unwrap_or_default()
+                    } else {
+                        String::new()
+                    }
+                })
+                .show(ui, |pu| {
+                    for (k, (name, b)) in items.iter().enumerate() {
+                        let e = BoxElem::new(k as f64, BoxSpread::new(b.whisker_lo, b.q1, b.median, b.q3, b.whisker_hi))
+                            .name(name.clone())
+                            .box_width(0.5);
+                        pu.box_plot(BoxPlot::new(name.clone(), vec![e]));
+                    }
+                });
+        }
+        PlotSpec::Matrix { labels, values, .. } => {
+            let n = labels.len();
+            if n == 0 {
+                return;
+            }
+            let key = format!("{id}-matrix");
+            let tex = textures
+                .map
+                .entry(key)
+                .or_insert_with(|| {
+                    let mut img = ColorImage::new([n, n], vec![Color32::GRAY; n * n]);
+                    for i in 0..n {
+                        for j in 0..n {
+                            let v = values.get(i).and_then(|r| r.get(j)).copied().unwrap_or(f64::NAN);
+                            img.pixels_mut()[i * n + j] = if v.is_finite() {
+                                color(lerp_color(&DIVERGING, (v + 1.0) / 2.0))
+                            } else {
+                                Color32::GRAY
+                            };
+                        }
+                    }
+                    ui.ctx().load_texture(format!("{id}-mtex"), img, TextureOptions::NEAREST)
+                })
+                .clone();
+            let lx = labels.clone();
+            let ly = labels.clone();
+            ui.horizontal(|ui| {
+                ui.label("−1");
+                colorbar(ui, &DIVERGING);
+                ui.label("+1");
+            });
+            Plot::new(id.to_string())
+                .height(height.max(60.0 + 40.0 * n as f32).min(600.0))
+                .data_aspect(1.0)
+                .x_axis_formatter(move |m, _| {
+                    if (m.value - m.value.round()).abs() < 1e-9 {
+                        lx.get(m.value.round() as usize).cloned().unwrap_or_default()
+                    } else {
+                        String::new()
+                    }
+                })
+                .y_axis_formatter(move |m, _| {
+                    let i = (n as f64 - 1.0 - m.value).round();
+                    if (m.value - m.value.round()).abs() < 1e-9 && i >= 0.0 {
+                        ly.get(i as usize).cloned().unwrap_or_default()
+                    } else {
+                        String::new()
+                    }
+                })
+                .show(ui, |pu| {
+                    pu.image(PlotImage::new(
+                        "Matrix",
+                        tex.id(),
+                        PlotPoint::new((n as f64 - 1.0) / 2.0, (n as f64 - 1.0) / 2.0),
+                        egui::vec2(n as f32, n as f32),
+                    ));
+                    if n <= 12 {
+                        for i in 0..n {
+                            for j in 0..n {
+                                if let Some(v) = values.get(i).and_then(|r| r.get(j)).filter(|v| v.is_finite()) {
+                                    let tc = if v.abs() > 0.6 { Color32::WHITE } else { Color32::BLACK };
+                                    pu.text(Text::new(
+                                        "",
+                                        PlotPoint::new(j as f64, (n - 1 - i) as f64),
+                                        egui::RichText::new(format!("{v:.2}").replace('.', ",")).color(tc),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                });
+        }
+    }
+}
+
+fn colorbar(ui: &mut egui::Ui, stops: &[(u8, u8, u8)]) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(160.0, 12.0), egui::Sense::hover());
+    let p = ui.painter();
+    let n = 40;
+    for k in 0..n {
+        let t0 = k as f32 / n as f32;
+        let r = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + t0 * rect.width(), rect.top()),
+            egui::pos2(rect.left() + (k + 1) as f32 / n as f32 * rect.width(), rect.bottom()),
+        );
+        p.rect_filled(r, 0.0, color(lerp_color(stops, (k as f64 + 0.5) / n as f64)));
+    }
+}

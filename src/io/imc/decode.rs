@@ -1,0 +1,178 @@
+//! Dekodierung der Binärdaten und Umrechnung in physikalische Werte.
+
+use anyhow::{Result, bail, ensure};
+
+use super::model::*;
+
+/// Liest die Rohwerte einer Komponente aus ihren Puffern (in Dateireihenfolge).
+pub fn read_component_raw(buf: &[u8], file: &ImcFile, comp: &Component, warnings: &mut Vec<String>, channel: &str) -> Result<(Vec<f64>, NumberFormat)> {
+    let cp = comp.cp.ok_or_else(|| anyhow::anyhow!("Kanal '{channel}': CP-Key (Zahlenformat) fehlt"))?;
+    let fmt = NumberFormat::from_code(cp.number_format).ok_or_else(|| {
+        anyhow::anyhow!(
+            "Kanal '{channel}': Zahlenformat {} ({}) wird nicht unterstützt",
+            cp.number_format,
+            NumberFormat::describe(cp.number_format)
+        )
+    })?;
+    ensure!(!comp.buffers.is_empty(), "Kanal '{channel}': Cb-Key (Pufferbeschreibung) fehlt");
+
+    let width = fmt.size();
+    let elem_bytes = if cp.bytes == 0 { width } else { cp.bytes };
+    if elem_bytes < width {
+        bail!("Kanal '{channel}': CP gibt {elem_bytes} Byte/Wert an, Format {fmt:?} braucht {width}");
+    }
+    if elem_bytes != width {
+        warnings.push(format!(
+            "Kanal '{channel}': {elem_bytes} Byte je Wert gespeichert, Format {fmt:?} nutzt {width} – überzählige Bytes ignoriert"
+        ));
+    }
+    let little_endian = file.processor != 2; // 1 = Intel; 2 = Motorola (Big-Endian)
+
+    let multiplexed = cp.subsequent_samples > 1 || cp.distance_bytes > 0;
+    if multiplexed {
+        warnings.push(format!(
+            "Kanal '{channel}': verschachtelte Speicherung (Folgewerte {}, Abstand {} Byte) – bitte Werte gegenprüfen",
+            cp.subsequent_samples, cp.distance_bytes
+        ));
+    }
+
+    let mut out = Vec::new();
+    for b in &comp.buffers {
+        let block =
+            find_sample_block(file, b.sample_key_index).ok_or_else(|| anyhow::anyhow!("Kanal '{channel}': CS-Key mit Index {} fehlt", b.sample_key_index))?;
+        let start = block.data_offset + b.offset_in_cs;
+        let size = b.size.min(block.data_len.saturating_sub(b.offset_in_cs));
+        if size < b.size {
+            warnings.push(format!(
+                "Kanal '{channel}': Puffer ragt über das Ende des CS-Keys hinaus ({} statt {} Byte) – Datei unvollständig?",
+                size, b.size
+            ));
+        }
+        ensure!(start + size <= buf.len(), "Kanal '{channel}': Pufferposition außerhalb der Datei");
+        let region = &buf[start..start + size];
+        let filled = if b.filled_bytes > 0 && b.filled_bytes <= size { b.filled_bytes } else { size };
+
+        // Ringpuffer: Daten beginnen bei offset_first_sample und laufen am Ende um
+        let bytes: std::borrow::Cow<[u8]> = if b.offset_first_sample == 0 || size == 0 {
+            std::borrow::Cow::Borrowed(&region[..filled])
+        } else {
+            let off = b.offset_first_sample % size;
+            std::borrow::Cow::Owned((0..filled).map(|k| region[(off + k) % size]).collect())
+        };
+
+        if multiplexed {
+            let n_sub = cp.subsequent_samples.max(1) as usize;
+            let block_len = n_sub * elem_bytes;
+            let dist = cp.distance_bytes.max(0) as usize;
+            let stride = if dist >= block_len { dist } else { block_len + dist };
+            let first = cp.offset.max(0) as usize;
+            let mut pos = first;
+            while pos + elem_bytes <= bytes.len() {
+                for k in 0..n_sub {
+                    let p = pos + k * elem_bytes;
+                    if p + width <= bytes.len() {
+                        out.push(decode_value(&bytes[p..p + width], fmt, little_endian));
+                    }
+                }
+                pos += stride.max(elem_bytes);
+            }
+        } else {
+            if !bytes.len().is_multiple_of(elem_bytes) {
+                warnings.push(format!(
+                    "Kanal '{channel}': Puffergröße {} ist kein Vielfaches von {elem_bytes} Byte – Rest ignoriert",
+                    bytes.len()
+                ));
+            }
+            out.extend(bytes.chunks_exact(elem_bytes).map(|c| decode_value(&c[..width], fmt, little_endian)));
+        }
+    }
+
+    // Digitale Kanäle: optional einzelnes Bit über Maske extrahieren
+    if (comp.digital || fmt == NumberFormat::Digital16) && cp.mask > 0 && cp.mask < (1 << 16) {
+        let mask = cp.mask as u64;
+        for v in &mut out {
+            *v = if (*v as u64) & mask != 0 { 1.0 } else { 0.0 };
+        }
+    }
+    Ok((out, fmt))
+}
+
+fn find_sample_block(file: &ImcFile, index: i64) -> Option<SampleBlock> {
+    file.sample_blocks
+        .iter()
+        .find(|s| s.index == index)
+        .or(if file.sample_blocks.len() == 1 { file.sample_blocks.first() } else { None })
+        .copied()
+}
+
+fn decode_value(b: &[u8], fmt: NumberFormat, le: bool) -> f64 {
+    macro_rules! rd {
+        ($t:ty, $n:expr) => {{
+            let mut a = [0u8; $n];
+            a.copy_from_slice(&b[..$n]);
+            if le { <$t>::from_le_bytes(a) as f64 } else { <$t>::from_be_bytes(a) as f64 }
+        }};
+    }
+    match fmt {
+        NumberFormat::U8 => b[0] as f64,
+        NumberFormat::I8 => b[0] as i8 as f64,
+        NumberFormat::U16 | NumberFormat::Digital16 => rd!(u16, 2),
+        NumberFormat::I16 => rd!(i16, 2),
+        NumberFormat::U32 => rd!(u32, 4),
+        NumberFormat::I32 => rd!(i32, 4),
+        NumberFormat::F32 => rd!(f32, 4),
+        NumberFormat::F64 => rd!(f64, 8),
+        NumberFormat::U48 => {
+            let mut v: u64 = 0;
+            for i in 0..6 {
+                let byte = if le { b[i] } else { b[5 - i] };
+                v |= (byte as u64) << (8 * i);
+            }
+            v as f64
+        }
+    }
+}
+
+/// Wendet Faktor und Offset aus dem CR-Key an: `physikalisch = roh * Faktor + Offset`.
+///
+/// Nach Spezifikation gilt die Skalierung, wenn das Transformations-Flag gesetzt ist.
+/// Ganzzahlige Rohwerte (ADC-Counts) werden zusätzlich immer skaliert, da sie ohne
+/// Faktor keine physikalische Bedeutung haben. Genau diese Skalierung fehlte im alten
+/// Binär-Fallback – dort standen Rohwerte statt Volt im Ergebnis.
+pub fn apply_scaling(values: &mut [f64], cr: Option<&CrInfo>, fmt: NumberFormat, warnings: &mut Vec<String>, channel: &str) -> (f64, f64, bool) {
+    let Some(cr) = cr else {
+        if fmt.is_integer() {
+            warnings.push(format!(
+                "Kanal '{channel}': ganzzahlige Rohwerte ohne CR-Key (Skalierung) – Werte sind ADC-Counts"
+            ));
+        }
+        return (1.0, 0.0, false);
+    };
+    let factor = if cr.factor == 0.0 { 1.0 } else { cr.factor };
+    let trivial = factor == 1.0 && cr.offset == 0.0;
+    let apply = !trivial && (cr.transform || fmt.is_integer());
+    if apply {
+        for v in values.iter_mut() {
+            *v = *v * factor + cr.offset;
+        }
+    } else if !trivial {
+        warnings.push(format!(
+            "Kanal '{channel}': CR enthält Faktor {factor} / Offset {} bei Gleitkommadaten ohne Transformations-Flag – nicht angewendet",
+            cr.offset
+        ));
+    }
+    (factor, cr.offset, apply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_formats() {
+        assert_eq!(decode_value(&(-2i16).to_le_bytes(), NumberFormat::I16, true), -2.0);
+        assert_eq!(decode_value(&1.5f32.to_le_bytes(), NumberFormat::F32, true), 1.5);
+        assert_eq!(decode_value(&[1, 0, 0, 0, 0, 1], NumberFormat::U48, true), (1u64 + (1u64 << 40)) as f64);
+        assert_eq!(decode_value(&300u16.to_be_bytes(), NumberFormat::U16, false), 300.0);
+    }
+}
