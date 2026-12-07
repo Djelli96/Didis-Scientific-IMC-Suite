@@ -5,11 +5,11 @@ use anyhow::{Result, ensure};
 /// Medianfilter mit gespiegelten Rändern (die alte Version füllte mit Nullen auf,
 /// was die ersten/letzten Werte Richtung 0 verfälschte).
 pub fn median(x: &[f64], kernel: usize) -> Result<Vec<f64>> {
-    ensure!(kernel >= 1, "Kernelgröße muss ≥ 1 sein");
+    ensure!(kernel >= 1, tr!("Kernelgröße muss ≥ 1 sein", "Kernel size must be ≥ 1"));
     let k = if kernel.is_multiple_of(2) { kernel + 1 } else { kernel };
     let half = k / 2;
     let n = x.len();
-    ensure!(n > half, "Signal kürzer als der Kernel");
+    ensure!(n > half, tr!("Signal kürzer als der Kernel", "Signal is shorter than the kernel"));
     let at = |i: isize| -> f64 {
         let idx = if i < 0 {
             (-i) as usize
@@ -55,9 +55,21 @@ pub fn moving_average(x: &[f64], window: usize) -> Vec<f64> {
 /// Savitzky-Golay-Filter (Modus „interp“ wie SciPy: Ränder über Polynom-Fit).
 pub fn savitzky_golay(x: &[f64], window: usize, poly: usize) -> Result<Vec<f64>> {
     let w = if window.is_multiple_of(2) { window + 1 } else { window };
-    ensure!(poly < w, "Polynomordnung ({poly}) muss kleiner als die Fensterlänge ({w}) sein");
+    ensure!(
+        poly < w,
+        tr_fmt!(
+            "Polynomordnung ({poly}) muss kleiner als die Fensterlänge ({w}) sein",
+            "Polynomial order ({poly}) must be less than the window length ({w})"
+        )
+    );
     let n = x.len();
-    ensure!(n >= w, "Signal ({n} Werte) kürzer als das Fenster ({w})");
+    ensure!(
+        n >= w,
+        tr_fmt!(
+            "Signal ({n} Werte) kürzer als das Fenster ({w})",
+            "Signal ({n} samples) is shorter than the window ({w})"
+        )
+    );
     let half = (w / 2) as isize;
 
     // Koeffizienten für die Mitte: erste Zeile der Pseudoinversen der Vandermonde-Matrix

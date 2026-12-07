@@ -36,7 +36,7 @@ pub struct ChannelReport {
 }
 
 pub fn read_file(path: &Path) -> Result<(Dataset, Vec<ChannelReport>)> {
-    let buf = std::fs::read(path).with_context(|| format!("Datei '{}' kann nicht gelesen werden", path.display()))?;
+    let buf = std::fs::read(path).with_context(|| tr_fmt!("Datei '{}' kann nicht gelesen werden", "Could not read file '{}'", path.display()))?;
     let (mut ds, reports) = read_bytes(&buf)?;
     ds.source = path.to_path_buf();
     Ok((ds, reports))
@@ -51,14 +51,20 @@ pub fn read_bytes(buf: &[u8]) -> Result<(Dataset, Vec<ChannelReport>)> {
     };
     let mut reports = Vec::new();
     if file.processor == 2 {
-        warnings.push("Datei im Big-Endian-Format (Motorola) – Werte werden entsprechend gelesen".into());
+        warnings.push(
+            tr!(
+                "Datei im Big-Endian-Format (Motorola) – Werte werden entsprechend gelesen",
+                "The file uses big-endian (Motorola) byte order; samples are read accordingly"
+            )
+            .into(),
+        );
     }
 
     for (gi, g) in file.groups.iter().enumerate() {
         let name = unique_name(
             &ds,
             if g.name.trim().is_empty() {
-                format!("Kanal {}", gi + 1)
+                tr_fmt!("Kanal {}", "Channel {}", gi + 1)
             } else {
                 g.name.trim().to_string()
             },
@@ -69,10 +75,14 @@ pub fn read_bytes(buf: &[u8]) -> Result<(Dataset, Vec<ChannelReport>)> {
                 ds.channels.push(ch);
                 reports.push(rep);
             }
-            Err(e) => warnings.push(format!("Kanal '{name}' übersprungen: {e:#}")),
+            Err(e) => warnings.push(tr_fmt!("Kanal '{name}' übersprungen: {e:#}", "Channel '{name}' skipped: {e:#}")),
         }
     }
-    anyhow::ensure!(!ds.channels.is_empty(), "Keine Kanäle lesbar:\n{}", warnings.join("\n"));
+    anyhow::ensure!(
+        !ds.channels.is_empty(),
+        "{}",
+        tr_fmt!("Keine Kanäle lesbar:\n{}", "No readable channels:\n{}", warnings.join("\n"))
+    );
     ds.trigger_time = file.groups.iter().find_map(|g| g.trigger).or(file.global_trigger).map(|t| t.to_string());
     ds.notes.extend(warnings);
     Ok((ds, reports))
@@ -110,17 +120,24 @@ fn build_channel(buf: &[u8], file: &ImcFile, g: &ChannelGroup, name: &str, warni
         let unit_file = cd.map(|c| c.unit.trim().to_string()).unwrap_or_default();
         let x0_file = ycomp.buffers.first().map(|b| b.x0).or(cd.and_then(|c| c.x0)).unwrap_or(0.0);
         if cd.is_none() {
-            warnings.push(format!("Kanal '{name}': kein CD-Key – Abtastrate unbekannt, bitte manuell setzen"));
+            warnings.push(tr_fmt!(
+                "Kanal '{name}': kein CD-Key – Abtastrate unbekannt, bitte manuell setzen",
+                "Channel '{name}': no CD key; set the unknown sample rate manually"
+            ));
         }
         if dx <= 0.0 {
-            warnings.push(format!(
-                "Kanal '{name}': ungültiges Abtastintervall dx = {dx} – bitte Abtastrate manuell setzen"
+            warnings.push(tr_fmt!(
+                "Kanal '{name}': ungültiges Abtastintervall dx = {dx} – bitte Abtastrate manuell setzen",
+                "Channel '{name}': invalid sampling interval dx = {dx}; set the sample rate manually"
             ));
         }
         match units::time_unit_to_seconds(&unit_file) {
             Some(f) if dx > 0.0 => (XAxis::Uniform { dx: dx * f, x0: x0_file * f }, true, "s".to_string(), unit_file, dx),
             Some(_) | None if dx > 0.0 && unit_file.is_empty() => {
-                warnings.push(format!("Kanal '{name}': Zeiteinheit fehlt im CD-Key – Sekunden angenommen (dx = {dx})"));
+                warnings.push(tr_fmt!(
+                    "Kanal '{name}': Zeiteinheit fehlt im CD-Key – Sekunden angenommen (dx = {dx})",
+                    "Channel '{name}': no time unit in the CD key; seconds assumed (dx = {dx})"
+                ));
                 (XAxis::Uniform { dx, x0: x0_file }, true, "s".to_string(), String::new(), dx)
             }
             _ => (
@@ -137,8 +154,9 @@ fn build_channel(buf: &[u8], file: &ImcFile, g: &ChannelGroup, name: &str, warni
     };
 
     if g.components.len() > 2 || g.cg.map(|c| c.field_type >= 4).unwrap_or(false) {
-        warnings.push(format!(
-            "Kanal '{name}': komplexe/mehrkomponentige Daten – nur Komponente 1 (Realteil/Betrag) gelesen"
+        warnings.push(tr_fmt!(
+            "Kanal '{name}': komplexe/mehrkomponentige Daten – nur Komponente 1 (Realteil/Betrag) gelesen",
+            "Channel '{name}': complex or multicomponent data; only component 1 (real part/magnitude) was read"
         ));
     }
 
@@ -170,8 +188,9 @@ fn build_channel(buf: &[u8], file: &ImcFile, g: &ChannelGroup, name: &str, warni
 
 fn describe_channel(r: &ChannelReport) -> String {
     let fs = r.sample_rate_hz.map(|f| format!("{f:.6} Hz")).unwrap_or_else(|| "unbekannt".into());
-    format!(
+    tr_fmt!(
         "Kanal '{}': {} Werte ({}), Einheit '{}', dx = {} {} → Abtastrate {fs}{}",
+        "Channel '{}': {} samples ({}), unit '{}', dx = {} {} → sample rate {fs}{}",
         r.name,
         r.samples,
         r.number_format,

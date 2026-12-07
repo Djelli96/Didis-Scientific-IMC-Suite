@@ -80,8 +80,9 @@ pub fn evaluate(sig: &Signal, q: &Quality, drift_threshold: f64) -> Assessment {
     let mut notes = Vec::new();
     if q.clipping_percent > 0.5 {
         score -= 20.0;
-        notes.push(format!(
+        notes.push(tr_fmt!(
             "{} % der Werte liegen exakt auf Minimum/Maximum – Übersteuerung (Clipping) des Messbereichs prüfen.",
+            "{}% of samples are exactly at the minimum or maximum – check for clipping.",
             fmt_num(q.clipping_percent)
         ));
     }
@@ -89,28 +90,38 @@ pub fn evaluate(sig: &Signal, q: &Quality, drift_threshold: f64) -> Assessment {
     Assessment {
         score,
         noise: if q.snr_db > 30.0 {
-            "niedrig"
+            tr!("niedrig", "low")
         } else if q.snr_db > 15.0 {
-            "mittel"
+            tr!("mittel", "moderate")
         } else {
-            "hoch"
+            tr!("hoch", "high")
         },
-        drift: if drift_ratio < drift_threshold { "keine" } else { "vorhanden" },
-        quality: if score >= 90.0 {
-            "sehr gut"
-        } else if score >= 75.0 {
-            "gut"
-        } else if score >= 50.0 {
-            "ausreichend"
+        drift: if drift_ratio < drift_threshold {
+            tr!("keine", "none")
         } else {
-            "mangelhaft"
+            tr!("vorhanden", "present")
+        },
+        quality: if score >= 90.0 {
+            tr!("sehr gut", "very good")
+        } else if score >= 75.0 {
+            tr!("gut", "good")
+        } else if score >= 50.0 {
+            tr!("ausreichend", "adequate")
+        } else {
+            tr!("mangelhaft", "poor")
         },
         recommendation: if score >= 75.0 {
-            "Sensor geeignet für Serienprüfung"
+            tr!("Sensor geeignet für Serienprüfung", "Sensor suitable for production testing")
         } else if score >= 50.0 {
-            "Sensor bedingt geeignet – erneute Prüfung empfohlen"
+            tr!(
+                "Sensor bedingt geeignet – erneute Prüfung empfohlen",
+                "Sensor marginally suitable – retesting recommended"
+            )
         } else {
-            "Sensor nicht geeignet – Ursachenanalyse erforderlich"
+            tr!(
+                "Sensor nicht geeignet – Ursachenanalyse erforderlich",
+                "Sensor unsuitable – root cause analysis required"
+            )
         },
         notes,
     }
@@ -120,33 +131,42 @@ pub fn quality_analysis(sig: &Signal) -> AnalysisOutput {
     let q = assess(sig);
     let a = evaluate(sig, &q, 0.05);
     let u = sig.unit.as_str();
-    let mut out = AnalysisOutput::new("Signalqualität", "Signalqualität und Bewertung", sig.label());
+    let mut out = AnalysisOutput::new(
+        tr!("Signalqualität", "Signal quality"),
+        tr!("Signalqualität und Bewertung", "Signal quality and assessment"),
+        sig.label(),
+    );
     out.tables.push(Table::key_values(
-        "Signalqualität",
+        tr!("Signalqualität", "Signal quality"),
         vec![
-            ("Signal-Rausch-Abstand (SNR)", q.snr_db.into(), "dB"),
-            ("Klirrfaktor (THD)", q.thd_percent.into(), "%"),
-            ("Drift über Messdauer", q.drift_total.into(), u),
-            ("Driftrate", Value::Num(q.drift_per_s), &format!("{u}/s")),
-            ("Offset (Mittelwert)", q.offset.into(), u),
-            ("Grundlinie (10 %-Quantil)", q.baseline.into(), u),
-            ("Rauschboden (Spektrum)", q.noise_floor.into(), u),
-            ("Ausreißer (|z| > 3)", q.outliers.into(), ""),
-            ("Werte am Messbereichsrand", q.clipping_percent.into(), "%"),
+            (tr!("Signal-Rausch-Abstand (SNR)", "Signal-to-noise ratio (SNR)"), q.snr_db.into(), "dB"),
+            (tr!("Klirrfaktor (THD)", "Total harmonic distortion (THD)"), q.thd_percent.into(), "%"),
+            (tr!("Drift über Messdauer", "Drift over measurement duration"), q.drift_total.into(), u),
+            (tr!("Driftrate", "Drift rate"), Value::Num(q.drift_per_s), &format!("{u}/s")),
+            (tr!("Offset (Mittelwert)", "Offset (mean)"), q.offset.into(), u),
+            (tr!("Grundlinie (10 %-Quantil)", "Baseline (10th percentile)"), q.baseline.into(), u),
+            (tr!("Rauschboden (Spektrum)", "Noise floor (spectrum)"), q.noise_floor.into(), u),
+            (tr!("Ausreißer (|z| > 3)", "Outliers (|z| > 3)"), q.outliers.into(), ""),
+            (tr!("Werte am Messbereichsrand", "Samples at range limits"), q.clipping_percent.into(), "%"),
         ],
     ));
     out.tables.push(Table::key_values(
-        "Automatische Bewertung",
+        tr!("Automatische Bewertung", "Automatic assessment"),
         vec![
-            ("Qualitätsscore", a.score.into(), "%"),
-            ("Rauschen", a.noise.into(), ""),
+            (tr!("Qualitätsscore", "Quality score"), a.score.into(), "%"),
+            (tr!("Rauschen", "Noise"), a.noise.into(), ""),
             ("Drift", a.drift.into(), ""),
-            ("Signalqualität", a.quality.into(), ""),
-            ("Empfehlung", a.recommendation.into(), ""),
+            (tr!("Signalqualität", "Signal quality"), a.quality.into(), ""),
+            (tr!("Empfehlung", "Recommendation"), a.recommendation.into(), ""),
         ],
     ));
-    out.summary
-        .push(format!("Qualitätsscore {} % – {}. {}", fmt_num(a.score), a.quality, a.recommendation));
+    out.summary.push(tr_fmt!(
+        "Qualitätsscore {} % – {}. {}",
+        "Quality score {}% – {}. {}",
+        fmt_num(a.score),
+        a.quality,
+        a.recommendation
+    ));
     out.summary.extend(a.notes);
     out
 }

@@ -34,6 +34,13 @@ pub struct Channel {
 }
 
 impl Channel {
+    /// Generated channels carry a provenance prefix in the language of the job.
+    pub(crate) fn is_derived(&self) -> bool {
+        ["berechnet:", "gefiltert:", "calculated:", "filtered:"]
+            .iter()
+            .any(|prefix| self.comment.starts_with(prefix))
+    }
+
     pub fn len(&self) -> usize {
         self.values.len()
     }
@@ -152,7 +159,14 @@ pub fn align_pair(a: &Channel, b: &Channel) -> anyhow::Result<(Vec<f64>, Vec<f64
 
 /// Wie [`align_pair`], zusätzlich mit dem Zeitpunkt der ersten gemeinsamen Stützstelle.
 pub(crate) fn align_pair_with_time(a: &Channel, b: &Channel) -> anyhow::Result<(Vec<f64>, Vec<f64>, f64, f64)> {
-    let overlap_error = || anyhow::anyhow!("Kanäle '{}' und '{}' überlappen sich nicht ausreichend", a.name, b.name);
+    let overlap_error = || {
+        anyhow::anyhow!(tr_fmt!(
+            "Kanäle '{}' und '{}' überlappen sich nicht ausreichend",
+            "Channels '{}' and '{}' do not overlap sufficiently",
+            a.name,
+            b.name
+        ))
+    };
     // Schneller Pfad: identisches äquidistantes Raster
     if let (XAxis::Uniform { dx: da, x0: xa }, XAxis::Uniform { dx: db, x0: xb }) = (&a.x, &b.x)
         && da.is_finite()
@@ -195,8 +209,8 @@ pub(crate) fn align_pair_with_time(a: &Channel, b: &Channel) -> anyhow::Result<(
     };
     anyhow::ensure!(
         dx.is_finite() && dx > 0.0 && dx.recip().is_finite(),
-        "Kanal '{}' hat keine gültige Abtastung",
-        a.name
+        "{}",
+        tr_fmt!("Kanal '{}' hat keine gültige Abtastung", "Channel '{}' has no valid sample rate", a.name)
     );
     let start = (((overlap_start - origin) / dx) - 1e-6).ceil() as usize;
     let end = ((((overlap_end - origin) / dx) + 1e-6).floor() as usize).min(a.len() - 1);
@@ -219,8 +233,12 @@ fn interpolation_points(channel: &Channel) -> anyhow::Result<Vec<(f64, f64)>> {
     if let XAxis::Explicit(x) = &channel.x {
         anyhow::ensure!(
             x.len() == channel.len(),
-            "Kanal '{}': Anzahl Stützstellen und Werte stimmt nicht überein",
-            channel.name
+            "{}",
+            tr_fmt!(
+                "Kanal '{}': Anzahl Stützstellen und Werte stimmt nicht überein",
+                "Channel '{}': number of X coordinates does not match the data",
+                channel.name
+            )
         );
     }
     let mut points = Vec::new();
@@ -229,15 +247,27 @@ fn interpolation_points(channel: &Channel) -> anyhow::Result<Vec<(f64, f64)>> {
         let t = channel.x_at(i);
         anyhow::ensure!(
             t.is_finite() && t > previous,
-            "Kanal '{}': Zeitachse muss endlich und streng steigend sein",
-            channel.name
+            "{}",
+            tr_fmt!(
+                "Kanal '{}': Zeitachse muss endlich und streng steigend sein",
+                "Channel '{}': time values must be finite and strictly increasing",
+                channel.name
+            )
         );
         previous = t;
         if v.is_finite() {
             points.push((t, v));
         }
     }
-    anyhow::ensure!(points.len() >= 2, "Kanal '{}' enthält zu wenige gültige Werte", channel.name);
+    anyhow::ensure!(
+        points.len() >= 2,
+        "{}",
+        tr_fmt!(
+            "Kanal '{}' enthält zu wenige gültige Werte",
+            "Channel '{}' contains too few valid samples",
+            channel.name
+        )
+    );
     Ok(points)
 }
 

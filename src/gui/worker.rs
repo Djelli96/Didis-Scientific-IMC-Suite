@@ -11,6 +11,7 @@ use eframe::egui;
 
 use super::state::LoadedData;
 use crate::data::Channel;
+use crate::locale::Language;
 use crate::report::AnalysisOutput;
 
 pub enum Output {
@@ -50,7 +51,9 @@ impl Worker {
         self.running.push(title.clone());
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        let language = Language::current();
         std::thread::spawn(move || {
+            language.set();
             let t = Instant::now();
             let result = std::panic::catch_unwind(AssertUnwindSafe(job)).unwrap_or_else(|p| {
                 let msg = p
@@ -58,7 +61,7 @@ impl Worker {
                     .cloned()
                     .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
                     .unwrap_or_default();
-                Err(anyhow!("Interner Fehler: {msg}"))
+                Err(anyhow!(tr_fmt!("Interner Fehler: {msg}", "Internal error: {msg}")))
             });
             let _ = tx.send(Finished {
                 title,
@@ -81,5 +84,32 @@ impl Worker {
 
     pub fn busy(&self) -> bool {
         !self.running.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn pending_jobs_keep_the_language_chosen_when_started() {
+        std::thread::spawn(|| {
+            Language::English.set();
+            let mut worker = Worker::default();
+            let ctx = egui::Context::default();
+            let (resume, wait) = channel();
+            worker.spawn(&ctx, "test", move || {
+                wait.recv()?;
+                anyhow::bail!(tr!("Deutsche Meldung", "English message"));
+            });
+            Language::German.set();
+            resume.send(()).unwrap();
+            let finished = worker.rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(matches!(finished.result, Err(error) if error.to_string() == "English message"));
+            assert_eq!(Language::current(), Language::German);
+        })
+        .join()
+        .unwrap();
     }
 }

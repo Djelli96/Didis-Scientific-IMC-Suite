@@ -50,14 +50,35 @@ impl MachineClass {
 
     pub fn name(self) -> &'static str {
         match self {
-            MachineClass::Iso10816_1ClassI => "ISO 10816-1 Klasse I (kleine Maschinen ≤ 15 kW)",
-            MachineClass::Iso10816_1ClassII => "ISO 10816-1 Klasse II (mittlere Maschinen 15–75 kW)",
-            MachineClass::Iso10816_1ClassIII => "ISO 10816-1 Klasse III (große Maschinen, starr)",
-            MachineClass::Iso10816_1ClassIV => "ISO 10816-1 Klasse IV (große Maschinen, elastisch)",
-            MachineClass::Iso10816_3Group1Rigid => "ISO 10816-3 Gruppe 1 (300 kW–50 MW), starr",
-            MachineClass::Iso10816_3Group1Flexible => "ISO 10816-3 Gruppe 1 (300 kW–50 MW), elastisch",
-            MachineClass::Iso10816_3Group2Rigid => "ISO 10816-3 Gruppe 2 (15–300 kW), starr",
-            MachineClass::Iso10816_3Group2Flexible => "ISO 10816-3 Gruppe 2 (15–300 kW), elastisch",
+            MachineClass::Iso10816_1ClassI => tr!(
+                "ISO 10816-1 Klasse I (kleine Maschinen ≤ 15 kW)",
+                "ISO 10816-1 Class I (small machines ≤ 15 kW)"
+            ),
+            MachineClass::Iso10816_1ClassII => tr!(
+                "ISO 10816-1 Klasse II (mittlere Maschinen 15–75 kW)",
+                "ISO 10816-1 Class II (medium machines, 15–75 kW)"
+            ),
+            MachineClass::Iso10816_1ClassIII => tr!(
+                "ISO 10816-1 Klasse III (große Maschinen, starr)",
+                "ISO 10816-1 Class III (large machines, rigid support)"
+            ),
+            MachineClass::Iso10816_1ClassIV => tr!(
+                "ISO 10816-1 Klasse IV (große Maschinen, elastisch)",
+                "ISO 10816-1 Class IV (large machines, flexible support)"
+            ),
+            MachineClass::Iso10816_3Group1Rigid => tr!(
+                "ISO 10816-3 Gruppe 1 (300 kW–50 MW), starr",
+                "ISO 10816-3 Group 1 (300 kW–50 MW), rigid support"
+            ),
+            MachineClass::Iso10816_3Group1Flexible => tr!(
+                "ISO 10816-3 Gruppe 1 (300 kW–50 MW), elastisch",
+                "ISO 10816-3 Group 1 (300 kW–50 MW), flexible support"
+            ),
+            MachineClass::Iso10816_3Group2Rigid => tr!("ISO 10816-3 Gruppe 2 (15–300 kW), starr", "ISO 10816-3 Group 2 (15–300 kW), rigid support"),
+            MachineClass::Iso10816_3Group2Flexible => tr!(
+                "ISO 10816-3 Gruppe 2 (15–300 kW), elastisch",
+                "ISO 10816-3 Group 2 (15–300 kW), flexible support"
+            ),
         }
     }
 
@@ -77,13 +98,22 @@ impl MachineClass {
 
 fn zone(v: f64, l: [f64; 3]) -> (&'static str, &'static str) {
     if v < l[0] {
-        ("A", "Neu in Betrieb genommene Maschinen")
+        ("A", tr!("Neu in Betrieb genommene Maschinen", "Newly commissioned machines"))
     } else if v < l[1] {
-        ("B", "Uneingeschränkter Langzeitbetrieb zulässig")
+        (
+            "B",
+            tr!("Uneingeschränkter Langzeitbetrieb zulässig", "Unrestricted long-term operation is acceptable"),
+        )
     } else if v < l[2] {
-        ("C", "Kein Dauerbetrieb – Abhilfe bei Gelegenheit")
+        (
+            "C",
+            tr!(
+                "Kein Dauerbetrieb – Abhilfe bei Gelegenheit",
+                "Unsuitable for continuous operation – correct when possible"
+            ),
+        )
     } else {
-        ("D", "Schwingungen können Schäden verursachen")
+        ("D", tr!("Schwingungen können Schäden verursachen", "Vibration can cause damage"))
     }
 }
 
@@ -103,12 +133,13 @@ pub fn velocity_mm_s(sig: &Signal, f1: f64, f2: f64) -> Result<Vec<f64>> {
             let v_si: Vec<f64> = sig.values.iter().map(|v| v * factor * 1000.0).collect();
             Ok(band_limit(&v_si, sig.fs, f1, f2))
         }
-        _ => bail!(
+        _ => bail!(tr_fmt!(
             "ISO 10816/20816 braucht Beschleunigung (g, m/s²) oder Geschwindigkeit (mm/s, m/s). \
              Kanal '{}' hat die Einheit '{}'. Bitte Einheit prüfen.",
+            "ISO 10816/20816 requires acceleration (g, m/s²) or velocity (mm/s, m/s). Channel '{}' has unit '{}'; check the unit.",
             sig.name,
             sig.unit
-        ),
+        )),
     }
 }
 
@@ -132,31 +163,39 @@ pub fn iso_10816(sig: &Signal, class: MachineClass, f_low: f64) -> Result<Analys
     let peak = dsp::max_abs(steady);
     let l = class.limits();
     let (z, meaning) = zone(rms, l);
-    let mut out = AnalysisOutput::new("Normbewertung", "Schwingstärke nach ISO 10816 / ISO 20816", sig.label());
+    let mut out = AnalysisOutput::new(
+        tr!("Normbewertung", "Assessment against standards"),
+        tr!(
+            "Schwingstärke nach ISO 10816 / ISO 20816",
+            "Vibration severity according to ISO 10816 / ISO 20816"
+        ),
+        sig.label(),
+    );
     out.tables.push(Table::key_values(
-        "Bewertung",
+        tr!("Bewertung", "Assessment"),
         vec![
-            ("Maschinenklasse", Value::Text(class.name().into()), ""),
+            (tr!("Maschinenklasse", "Machine class"), Value::Text(class.name().into()), ""),
             (
-                "Frequenzband",
+                tr!("Frequenzband", "Frequency band"),
                 Value::Text(format!("{}–{} Hz", fmt_num(f_low), fmt_num(1000f64.min(sig.fs / 2.0 * 0.95)))),
                 "",
             ),
-            ("Schwinggeschwindigkeit v_RMS", rms.into(), "mm/s"),
-            ("Schwinggeschwindigkeit v_Spitze", peak.into(), "mm/s"),
+            (tr!("Schwinggeschwindigkeit v_RMS", "Vibration velocity v_RMS"), rms.into(), "mm/s"),
+            (tr!("Schwinggeschwindigkeit v_Spitze", "Peak vibration velocity v_peak"), peak.into(), "mm/s"),
             (
-                "Zonengrenzen A/B – B/C – C/D",
+                tr!("Zonengrenzen A/B – B/C – C/D", "Zone boundaries A/B – B/C – C/D"),
                 Value::Text(format!("{} – {} – {}", fmt_num(l[0]), fmt_num(l[1]), fmt_num(l[2]))),
                 "mm/s",
             ),
             ("Zone", z.into(), ""),
-            ("Bedeutung", meaning.into(), ""),
+            (tr!("Bedeutung", "Meaning"), meaning.into(), ""),
         ],
     ));
     out.summary.push(format!("v_RMS = {} mm/s → Zone {z}: {meaning}.", fmt_num(rms)));
     if classify(&sig.unit).0 == Quantity::Acceleration {
-        out.summary.push(format!(
+        out.summary.push(tr_fmt!(
             "Geschwindigkeit durch Integration der Beschleunigung ({}) im Frequenzbereich berechnet.",
+            "Velocity calculated by integrating the acceleration ({}) in the frequency domain.",
             sig.unit
         ));
     }
@@ -168,8 +207,8 @@ pub fn iso_10816(sig: &Signal, class: MachineClass, f_low: f64) -> Result<Analys
     };
     out.plots.push(
         PlotSpec::xy(
-            format!("Schwinggeschwindigkeit – {}", sig.name),
-            "Zeit [s]",
+            tr_fmt!("Schwinggeschwindigkeit – {}", "Vibration velocity – {}", sig.name),
+            tr!("Zeit [s]", "Time [s]"),
             "v [mm/s]",
             vec![time_series_plot(&vs, 4000)],
         )
@@ -193,9 +232,9 @@ impl Weighting {
     pub const ALL: [Weighting; 3] = [Weighting::Wk, Weighting::Wd, Weighting::Wc];
     pub fn name(self) -> &'static str {
         match self {
-            Weighting::Wk => "Wk (vertikal, z)",
+            Weighting::Wk => tr!("Wk (vertikal, z)", "Wk (vertical, z)"),
             Weighting::Wd => "Wd (horizontal, x/y)",
-            Weighting::Wc => "Wc (Rückenlehne)",
+            Weighting::Wc => tr!("Wc (Rückenlehne)", "Wc (seat back)"),
         }
     }
 
@@ -228,7 +267,12 @@ impl Weighting {
 pub fn iso_2631(sig: &Signal, weighting: Weighting, exposure_hours: f64) -> Result<AnalysisOutput> {
     let (q, factor, _) = classify(&sig.unit);
     if q != Quantity::Acceleration {
-        bail!("ISO 2631 braucht eine Beschleunigung (g oder m/s²); Kanal '{}' hat '{}'", sig.name, sig.unit);
+        bail!(tr_fmt!(
+            "ISO 2631 braucht eine Beschleunigung (g oder m/s²); Kanal '{}' hat '{}'",
+            "ISO 2631 requires acceleration (g or m/s²); channel '{}' has '{}'",
+            sig.name,
+            sig.unit
+        ));
     }
     let a: Vec<f64> = sig.values.iter().map(|v| v * factor).collect();
     let n = a.len();
@@ -251,36 +295,49 @@ pub fn iso_2631(sig: &Signal, weighting: Weighting, exposure_hours: f64) -> Resu
     let crest = dsp::max_abs(&aw) / rms;
     let a8 = rms * (exposure_hours / 8.0).sqrt();
     let comfort = if rms < 0.315 {
-        "nicht unangenehm"
+        tr!("nicht unangenehm", "not uncomfortable")
     } else if rms < 0.63 {
-        "etwas unangenehm"
+        tr!("etwas unangenehm", "a little uncomfortable")
     } else if rms < 1.0 {
-        "ziemlich unangenehm"
+        tr!("ziemlich unangenehm", "fairly uncomfortable")
     } else if rms < 1.6 {
-        "unangenehm"
+        tr!("unangenehm", "uncomfortable")
     } else if rms < 2.5 {
-        "sehr unangenehm"
+        tr!("sehr unangenehm", "very uncomfortable")
     } else {
-        "extrem unangenehm"
+        tr!("extrem unangenehm", "extremely uncomfortable")
     };
-    let mut out = AnalysisOutput::new("Normbewertung", "Ganzkörperschwingungen nach ISO 2631-1", sig.label());
+    let mut out = AnalysisOutput::new(
+        tr!("Normbewertung", "Assessment against standards"),
+        tr!("Ganzkörperschwingungen nach ISO 2631-1", "Whole-body vibration according to ISO 2631-1"),
+        sig.label(),
+    );
     out.tables.push(Table::key_values(
-        "Kennwerte",
+        tr!("Kennwerte", "Metrics"),
         vec![
-            ("Bewertungsfilter", Value::Text(weighting.name().into()), ""),
-            ("Frequenzbewertete Beschleunigung a_w", rms.into(), "m/s²"),
-            ("Scheitelfaktor", crest.into(), ""),
-            ("Vibration Dose Value VDV", vdv.into(), "m/s^1,75"),
+            (tr!("Bewertungsfilter", "Weighting filter"), Value::Text(weighting.name().into()), ""),
+            (
+                tr!("Frequenzbewertete Beschleunigung a_w", "Frequency-weighted acceleration a_w"),
+                rms.into(),
+                "m/s²",
+            ),
+            (tr!("Scheitelfaktor", "Crest factor"), crest.into(), ""),
+            ("Vibration Dose Value VDV", vdv.into(), tr!("m/s^1,75", "m/s^1.75")),
             ("MTVV (1 s)", mtvv.into(), "m/s²"),
-            ("Komfort (Anhang C)", comfort.into(), ""),
-            ("Expositionsdauer je Tag", exposure_hours.into(), "h"),
-            ("Tages-Exposition A(8)", a8.into(), "m/s²"),
-            ("Auslösewert / Grenzwert (2002/44/EG)", Value::Text("0,5 / 1,15".into()), "m/s²"),
+            (tr!("Komfort (Anhang C)", "Comfort (Annex C)"), comfort.into(), ""),
+            (tr!("Expositionsdauer je Tag", "Daily exposure duration"), exposure_hours.into(), "h"),
+            (tr!("Tages-Exposition A(8)", "Daily exposure A(8)"), a8.into(), "m/s²"),
+            (
+                tr!("Auslösewert / Grenzwert (2002/44/EG)", "Action value / limit value (2002/44/EC)"),
+                Value::Text(tr!("0,5 / 1,15", "0.5 / 1.15").into()),
+                "m/s²",
+            ),
         ],
     ));
     if crest > 9.0 {
-        out.summary.push(format!(
+        out.summary.push(tr_fmt!(
             "Scheitelfaktor {} > 9: Nach ISO 2631-1 ist zusätzlich der VDV maßgeblich.",
+            "Crest factor {} > 9: ISO 2631-1 also calls for considering the VDV.",
             fmt_num(crest)
         ));
     }
@@ -289,19 +346,19 @@ pub fn iso_2631(sig: &Signal, weighting: Weighting, exposure_hours: f64) -> Resu
         fmt_num(rms),
         fmt_num(a8),
         if a8 >= 1.15 {
-            "Expositionsgrenzwert überschritten!"
+            tr!("Expositionsgrenzwert überschritten!", "Exposure limit exceeded!")
         } else if a8 >= 0.5 {
-            "Auslösewert überschritten."
+            tr!("Auslösewert überschritten.", "Exposure action value exceeded.")
         } else {
-            "unter dem Auslösewert."
+            tr!("unter dem Auslösewert.", "below the exposure action value.")
         }
     ));
     let fplot: Vec<f64> = (0..200).map(|i| 0.1 * 10f64.powf(i as f64 * 3.5 / 199.0)).collect();
     let mag: Vec<f64> = fplot.iter().map(|f| weighting.response(*f).norm()).collect();
     out.plots.push(
         PlotSpec::xy(
-            format!("Bewertungsfilter {}", weighting.name()),
-            "Frequenz [Hz]",
+            tr_fmt!("Bewertungsfilter {}", "Weighting filter {}", weighting.name()),
+            tr!("Frequenz [Hz]", "Frequency [Hz]"),
             "|H|",
             vec![Series::line("|H(f)|", fplot, mag)],
         )
@@ -314,8 +371,8 @@ pub fn iso_2631(sig: &Signal, weighting: Weighting, exposure_hours: f64) -> Resu
         ..sig.clone()
     };
     out.plots.push(PlotSpec::xy(
-        format!("Bewertete Beschleunigung – {}", sig.name),
-        "Zeit [s]",
+        tr_fmt!("Bewertete Beschleunigung – {}", "Weighted acceleration – {}", sig.name),
+        tr!("Zeit [s]", "Time [s]"),
         "a_w [m/s²]",
         vec![time_series_plot(&ws, 4000)],
     ));
@@ -327,24 +384,32 @@ pub fn din_en_60068(sig: &Signal, limit_g: Option<f64>) -> AnalysisOutput {
     let to_g = if q == Quantity::Acceleration { factor / G0 } else { 1.0 };
     let peak = dsp::max_abs(&sig.values) * to_g;
     let rms = dsp::rms(&dsp::detrend_constant(&sig.values)) * to_g;
-    let mut out = AnalysisOutput::new("Normbewertung", "Prüfung nach DIN EN 60068-2-6 / -64", sig.label());
-    let mut rows = vec![("Spitzenbeschleunigung", Value::Num(peak), "g"), ("Effektivwert (g_RMS)", Value::Num(rms), "g")];
+    let mut out = AnalysisOutput::new(
+        tr!("Normbewertung", "Assessment against standards"),
+        tr!("Prüfung nach DIN EN 60068-2-6 / -64", "Test according to DIN EN 60068-2-6 / -64"),
+        sig.label(),
+    );
+    let mut rows = vec![
+        (tr!("Spitzenbeschleunigung", "Peak acceleration"), Value::Num(peak), "g"),
+        (tr!("Effektivwert (g_RMS)", "RMS (g_RMS)"), Value::Num(rms), "g"),
+    ];
     if let Some(l) = limit_g {
-        rows.push(("Grenzwert (Spitze)", Value::Num(l), "g"));
-        rows.push(("Bestanden", Value::Bool(peak <= l), ""));
+        rows.push((tr!("Grenzwert (Spitze)", "Limit (peak)"), Value::Num(l), "g"));
+        rows.push((tr!("Bestanden", "Passed"), Value::Bool(peak <= l), ""));
         out.summary.push(if peak <= l {
-            format!("Bestanden: Spitze {} g ≤ {} g.", fmt_num(peak), fmt_num(l))
+            tr_fmt!("Bestanden: Spitze {} g ≤ {} g.", "Pass: peak {} g ≤ {} g.", fmt_num(peak), fmt_num(l))
         } else {
-            format!("NICHT bestanden: Spitze {} g > {} g.", fmt_num(peak), fmt_num(l))
+            tr_fmt!("NICHT bestanden: Spitze {} g > {} g.", "Fail: peak {} g > {} g.", fmt_num(peak), fmt_num(l))
         });
     }
     if q != Quantity::Acceleration {
-        out.summary.push(format!(
+        out.summary.push(tr_fmt!(
             "Hinweis: Einheit '{}' ist keine Beschleunigung – Werte unverändert als g interpretiert.",
+            "Note: Unit '{}' is not an acceleration unit; values were interpreted as g without conversion.",
             sig.unit
         ));
     }
-    out.tables.push(Table::key_values("Kennwerte", rows));
+    out.tables.push(Table::key_values(tr!("Kennwerte", "Metrics"), rows));
     out
 }
 

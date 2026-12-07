@@ -35,7 +35,8 @@ fn text_box(id: u32, name: &str, x0: i64, y0: i64, w: i64, h: i64, paras: &str, 
 
 fn p(text: &str, size_100: u32, bold: bool, color: &str) -> String {
     format!(
-        r#"<a:p><a:r><a:rPr lang="de-DE" sz="{size_100}" b="{}" dirty="0"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>{}</a:t></a:r></a:p>"#,
+        r#"<a:p><a:r><a:rPr lang="{}" sz="{size_100}" b="{}" dirty="0"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>{}</a:t></a:r></a:p>"#,
+        tr!("de-DE", "en-US"),
         if bold { 1 } else { 0 },
         x(text)
     )
@@ -43,14 +44,16 @@ fn p(text: &str, size_100: u32, bold: bool, color: &str) -> String {
 
 fn bullet(text: &str, size_100: u32) -> String {
     format!(
-        r#"<a:p><a:pPr marL="285750" indent="-285750"><a:spcBef><a:spcPts val="600"/></a:spcBef><a:buClr><a:srgbClr val="{ACCENT}"/></a:buClr><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr><a:r><a:rPr lang="de-DE" sz="{size_100}" dirty="0"><a:solidFill><a:srgbClr val="262626"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>{}</a:t></a:r></a:p>"#,
+        r#"<a:p><a:pPr marL="285750" indent="-285750"><a:spcBef><a:spcPts val="600"/></a:spcBef><a:buClr><a:srgbClr val="{ACCENT}"/></a:buClr><a:buFont typeface="Arial"/><a:buChar char="•"/></a:pPr><a:r><a:rPr lang="{}" sz="{size_100}" dirty="0"><a:solidFill><a:srgbClr val="262626"/></a:solidFill><a:latin typeface="Calibri"/></a:rPr><a:t>{}</a:t></a:r></a:p>"#,
+        tr!("de-DE", "en-US"),
         x(text)
     )
 }
 
 fn rect(id: u32, x0: i64, y0: i64, w: i64, h: i64, color: &str) -> String {
+    let name = tr!("Balken", "Bar");
     format!(
-        r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Balken {id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x0}" y="{y0}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{name} {id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x0}" y="{y0}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#
     )
 }
 
@@ -59,7 +62,7 @@ fn frame(title: &str, number: usize, body: &str) -> String {
     let mut s = String::new();
     s.push_str(&text_box(
         2,
-        "Titel",
+        tr!("Titel", "Title"),
         MARGIN,
         300_000,
         SW - 2 * MARGIN,
@@ -71,13 +74,14 @@ fn frame(title: &str, number: usize, body: &str) -> String {
     s.push_str(body);
     s.push_str(&text_box(
         90,
-        "Fußzeile",
+        tr!("Fußzeile", "Footer"),
         MARGIN,
         SH - 380_000,
         SW - 2 * MARGIN,
         250_000,
         &format!(
-            r#"<a:p><a:pPr algn="r"/><a:r><a:rPr lang="de-DE" sz="1000" dirty="0"><a:solidFill><a:srgbClr val="808080"/></a:solidFill></a:rPr><a:t>{} · {number}</a:t></a:r></a:p>"#,
+            r#"<a:p><a:pPr algn="r"/><a:r><a:rPr lang="{}" sz="1000" dirty="0"><a:solidFill><a:srgbClr val="808080"/></a:solidFill></a:rPr><a:t>{} · {number}</a:t></a:r></a:p>"#,
+            tr!("de-DE", "en-US"),
             x(APP_NAME)
         ),
         "ctr",
@@ -106,17 +110,19 @@ fn table_frame(id: u32, x0: i64, y0: i64, w: i64, t: &Table, rows: &[Vec<Value>]
     let sum: f64 = weight.iter().sum();
     let widths: Vec<i64> = weight.iter().map(|w2| (w as f64 * w2 / sum) as i64).collect();
     let size = if ncol > 5 { 1100 } else { 1300 };
+    let lang = tr!("de-DE", "en-US");
     let cell = |text: &str, bold: bool, fill: &str, right: bool| -> String {
         format!(
-            r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="{}"/><a:r><a:rPr lang="de-DE" sz="{size}" b="{}" dirty="0"><a:solidFill><a:srgbClr val="{}"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr marL="72000" marR="72000" marT="36000" marB="36000" anchor="ctr"><a:lnL w="6350"><a:solidFill><a:srgbClr val="C8D1DE"/></a:solidFill></a:lnL><a:lnR w="6350"><a:solidFill><a:srgbClr val="C8D1DE"/></a:solidFill></a:lnR><a:lnT w="6350"><a:solidFill><a:srgbClr val="C8D1DE"/></a:solidFill></a:lnT><a:lnB w="6350"><a:solidFill><a:srgbClr val="C8D1DE"/></a:solidFill></a:lnB><a:solidFill><a:srgbClr val="{fill}"/></a:solidFill></a:tcPr></a:tc>"#,
+            r#"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="{}"/><a:r><a:rPr lang="{lang}" sz="{size}" b="{}" dirty="0"><a:solidFill><a:srgbClr val="{}"/></a:solidFill></a:rPr><a:t>{}</a:t></a:r></a:p></a:txBody><a:tcPr marL="72000" marR="72000" marT="36000" marB="36000" anchor="ctr"><a:lnL w="6350"><a:solidFill><a:srgbClr val="C8D1DE"/></a:solidFill></a:lnL><a:lnR w="6350"><a:solidFill><a:srgbClr val="C8D1DE"/></a:solidFill></a:lnR><a:lnT w="6350"><a:solidFill><a:srgbClr val="C8D1DE"/></a:solidFill></a:lnT><a:lnB w="6350"><a:solidFill><a:srgbClr val="C8D1DE"/></a:solidFill></a:lnB><a:solidFill><a:srgbClr val="{fill}"/></a:solidFill></a:tcPr></a:tc>"#,
             if right { "r" } else { "l" },
             if bold { 1 } else { 0 },
             if bold { "FFFFFF" } else { "262626" },
             x(text)
         )
     };
+    let name = tr!("Tabelle", "Table");
     let mut s = format!(
-        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="Tabelle {id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="{x0}" y="{y0}"/><a:ext cx="{w}" cy="{}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>"#,
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="{name} {id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="{x0}" y="{y0}"/><a:ext cx="{w}" cy="{}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>"#,
         row_h * (rows.len() as i64 + 1)
     );
     for wi in &widths {
@@ -156,15 +162,16 @@ fn picture(id: u32, w_px: u32, h_px: u32) -> String {
     }
     let x0 = (SW - w) / 2;
     let y0 = 1_120_000 + (max_h - h) / 2;
+    let name = tr!("Diagramm", "Chart");
     format!(
-        r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Diagramm"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="{x0}" y="{y0}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="{name}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdImg"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="{x0}" y="{y0}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
     )
 }
 
 fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
     let mut slides = Vec::new();
     // Titelfolie
-    let title = if data.meta.title.trim().is_empty() { "Messbericht" } else { &data.meta.title };
+    let title = data.meta.title_or_default();
     let mut s = rect(2, 0, 0, SW, SH, ACCENT);
     s.push_str(&text_box(
         3,
@@ -180,10 +187,19 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
     if !data.meta.subtitle.trim().is_empty() {
         tp.push_str(&p(&data.meta.subtitle, 2000, false, "DCE6F2"));
     }
-    s.push_str(&text_box(4, "Titel", 800_000, 2_000_000, SW - 1_600_000, 1_900_000, &tp, "b"));
+    s.push_str(&text_box(4, tr!("Titel", "Title"), 800_000, 2_000_000, SW - 1_600_000, 1_900_000, &tp, "b"));
     let meta: String = data.meta.rows().iter().map(|(k, v)| p(&format!("{k}: {v}"), 1400, false, "FFFFFF")).collect();
     if !meta.is_empty() {
-        s.push_str(&text_box(5, "Angaben", 800_000, 4_250_000, SW - 1_600_000, 1_800_000, &meta, "t"));
+        s.push_str(&text_box(
+            5,
+            tr!("Angaben", "Details"),
+            800_000,
+            4_250_000,
+            SW - 1_600_000,
+            1_800_000,
+            &meta,
+            "t",
+        ));
     }
     slides.push(Slide {
         xml: wrap_slide(&s),
@@ -195,11 +211,20 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
     if !ch.is_empty() {
         let body: String = ch
             .iter()
-            .map(|(name, idx)| bullet(&format!("{name} ({} Auswertung{})", idx.len(), if idx.len() == 1 { "" } else { "en" }), 2000))
+            .map(|(name, idx)| {
+                let count = idx.len();
+                let label = if count == 1 {
+                    tr!("Auswertung", "analysis")
+                } else {
+                    tr!("Auswertungen", "analyses")
+                };
+                bullet(&format!("{name} ({count} {label})"), 2000)
+            })
             .collect();
         let n = slides.len() + 1;
+        let contents = tr!("Inhalt", "Contents");
         slides.push(Slide {
-            xml: frame("Inhalt", n, &text_box(10, "Inhalt", MARGIN, 1_250_000, SW - 2 * MARGIN, 4_900_000, &body, "t")),
+            xml: frame(contents, n, &text_box(10, contents, MARGIN, 1_250_000, SW - 2 * MARGIN, 4_900_000, &body, "t")),
             image: None,
         });
     }
@@ -208,9 +233,9 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
         for (k, chunk) in t.rows.chunks(ROWS_PER_SLIDE).enumerate().take(2) {
             let n = slides.len() + 1;
             let title = if k == 0 {
-                "Datengrundlage".to_string()
+                tr!("Datengrundlage", "Data sources").to_string()
             } else {
-                format!("Datengrundlage (Forts. {})", k + 1)
+                tr_fmt!("Datengrundlage (Forts. {})", "Data sources (continued {})", k + 1)
             };
             slides.push(Slide {
                 xml: frame(&title, n, &table_frame(10, MARGIN, 1_200_000, SW - 2 * MARGIN, t, chunk)),
@@ -235,7 +260,16 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
                 Some((_, t)) => {
                     let half = (SW - 2 * MARGIN) / 2;
                     if !bullets.is_empty() {
-                        body.push_str(&text_box(10, "Kernaussagen", MARGIN, 1_250_000, half - 200_000, 4_800_000, &bullets, "t"));
+                        body.push_str(&text_box(
+                            10,
+                            tr!("Kernaussagen", "Key findings"),
+                            MARGIN,
+                            1_250_000,
+                            half - 200_000,
+                            4_800_000,
+                            &bullets,
+                            "t",
+                        ));
                         body.push_str(&table_frame(11, MARGIN + half, 1_250_000, half, t, &t.rows));
                     } else {
                         body.push_str(&table_frame(11, MARGIN, 1_250_000, SW - 2 * MARGIN, t, &t.rows));
@@ -243,7 +277,16 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
                 }
                 None => {
                     if !bullets.is_empty() {
-                        body.push_str(&text_box(10, "Kernaussagen", MARGIN, 1_250_000, SW - 2 * MARGIN, 4_800_000, &bullets, "t"));
+                        body.push_str(&text_box(
+                            10,
+                            tr!("Kernaussagen", "Key findings"),
+                            MARGIN,
+                            1_250_000,
+                            SW - 2 * MARGIN,
+                            4_800_000,
+                            &bullets,
+                            "t",
+                        ));
                     }
                 }
             }
@@ -268,13 +311,17 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
                 if t.rows.len() > ROWS_PER_SLIDE {
                     b.push_str(&text_box(
                         12,
-                        "Hinweis",
+                        tr!("Hinweis", "Note"),
                         MARGIN,
                         SH - 700_000,
                         SW - 2 * MARGIN,
                         250_000,
                         &p(
-                            &format!("… {} weitere Zeilen im PDF-, Word- und Excel-Bericht", t.rows.len() - ROWS_PER_SLIDE),
+                            &tr_fmt!(
+                                "… {} weitere Zeilen im PDF-, Word- und Excel-Bericht",
+                                "… {} more rows in the PDF, Word and Excel reports",
+                                t.rows.len() - ROWS_PER_SLIDE
+                            ),
                             1100,
                             false,
                             "808080",
@@ -368,7 +415,8 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
         "ppt/presentation.xml",
         format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:presentation {NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rIdMaster"/></p:sldMasterIdLst><p:sldIdLst>{sld_ids}</p:sldIdLst><p:sldSz cx="{SW}" cy="{SH}"/><p:notesSz cx="6858000" cy="9144000"/><p:defaultTextStyle><a:lvl1pPr><a:defRPr lang="de-DE"/></a:lvl1pPr></p:defaultTextStyle></p:presentation>"#
+<p:presentation {NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rIdMaster"/></p:sldMasterIdLst><p:sldIdLst>{sld_ids}</p:sldIdLst><p:sldSz cx="{SW}" cy="{SH}"/><p:notesSz cx="6858000" cy="9144000"/><p:defaultTextStyle><a:lvl1pPr><a:defRPr lang="{}"/></a:lvl1pPr></p:defaultTextStyle></p:presentation>"#,
+            tr!("de-DE", "en-US")
         )
         .as_bytes(),
         opt,
@@ -414,7 +462,7 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
         put(&mut zip, &format!("ppt/media/image{}.png", i + 1), &f.png, stored)?;
     }
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
-    let title = if data.meta.title.trim().is_empty() { "Messbericht" } else { &data.meta.title };
+    let title = data.meta.title_or_default();
     put(
         &mut zip,
         "docProps/core.xml",
@@ -444,7 +492,13 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
 
 pub fn export(data: &ReportData, composed: &Composed, path: &Path) -> Result<()> {
     let bytes = render(data, composed)?;
-    std::fs::write(path, bytes).with_context(|| format!("PowerPoint-Datei '{}' konnte nicht geschrieben werden", path.display()))
+    std::fs::write(path, bytes).with_context(|| {
+        tr_fmt!(
+            "PowerPoint-Datei '{}' konnte nicht geschrieben werden",
+            "Could not write PowerPoint file '{}'",
+            path.display()
+        )
+    })
 }
 
 #[cfg(test)]

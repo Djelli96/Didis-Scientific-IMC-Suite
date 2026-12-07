@@ -31,17 +31,22 @@ pub fn load(path: &Path) -> Result<Loaded> {
         return Ok(Loaded::Table(excel::read_excel(path)?));
     }
 
-    let bytes = std::fs::read(path).with_context(|| format!("Datei '{}' kann nicht gelesen werden", path.display()))?;
+    let bytes = std::fs::read(path).with_context(|| tr_fmt!("Datei '{}' kann nicht gelesen werden", "Could not read file '{}'", path.display()))?;
     if imc::keys::looks_like_imc(&bytes) {
-        let (mut ds, reports) = imc::read_bytes(&bytes).context("IMC-RAW-Datei konnte nicht gelesen werden")?;
+        let (mut ds, reports) = imc::read_bytes(&bytes).context(tr!("IMC-RAW-Datei konnte nicht gelesen werden", "Could not read the IMC RAW file"))?;
         ds.source = path.to_path_buf();
         return Ok(Loaded::Dataset(ds, reports));
     }
     if is_probably_binary(&bytes) {
         bail!(
-            "'{}' ist eine Binärdatei, aber keine IMC-RAW-Datei (beginnt nicht mit '|CF,').\n\
-             Unbekannte Binärformate werden nicht geraten, um falsche Messwerte zu vermeiden.",
-            path.display()
+            "{}",
+            tr_fmt!(
+                "'{}' ist eine Binärdatei, aber keine IMC-RAW-Datei (beginnt nicht mit '|CF,').\n\
+                 Unbekannte Binärformate werden nicht geraten, um falsche Messwerte zu vermeiden.",
+                "'{}' is a binary file but not an IMC RAW file (it does not start with '|CF,').\n\
+                 The application does not guess unknown binary formats, to avoid producing incorrect measurement values.",
+                path.display()
+            )
         );
     }
     let mut table = text::read_text(&bytes)?;

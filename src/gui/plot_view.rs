@@ -133,7 +133,7 @@ pub fn show(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Texture
             let ly = *log_y;
             let rows: Vec<usize> = (0..y.len()).filter(|&i| !ly || y[i] > 0.0).collect();
             if x.is_empty() || rows.is_empty() {
-                ui.label("Keine darstellbaren Daten");
+                ui.label(tr!("Keine darstellbaren Daten", "No plottable data"));
                 return;
             }
             let (zmin, zmax) = z
@@ -268,7 +268,7 @@ pub fn show(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Texture
                                     pu.text(Text::new(
                                         "",
                                         PlotPoint::new(j as f64, (n - 1 - i) as f64),
-                                        egui::RichText::new(format!("{v:.2}").replace('.', ",")).color(tc),
+                                        egui::RichText::new(format!("{v:.2}").replace('.', tr!(",", "."))).color(tc),
                                     ));
                                 }
                             }

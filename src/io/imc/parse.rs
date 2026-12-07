@@ -27,7 +27,7 @@ pub fn parse_structure(buf: &[u8]) -> Result<ImcFile> {
         }
     }
     if file.groups.is_empty() {
-        anyhow::bail!("Die Datei enthält keine Kanäle (kein CG-Key)");
+        anyhow::bail!(tr!("Die Datei enthält keine Kanäle (kein CG-Key)", "The file contains no channels (no CG key)"));
     }
     Ok(file)
 }
@@ -195,8 +195,10 @@ fn handle_key(
         other => {
             let name = String::from_utf8_lossy(other);
             if other[0] == b'C' {
-                file.warnings
-                    .push(format!("Unbekannter kritischer Key '{name}' ignoriert – bitte Ergebnis prüfen"));
+                file.warnings.push(tr_fmt!(
+                    "Unbekannter kritischer Key '{name}' ignoriert – bitte Ergebnis prüfen",
+                    "Unknown critical key '{name}' ignored; check the results"
+                ));
             }
         }
     }
@@ -213,7 +215,10 @@ fn parse_cb(content: &[u8]) -> Result<Vec<BufferInfo>> {
     // Ob ein NewEvent-Feld folgt, lässt sich nur über die Feldanzahl erkennen
     // (bei Userinfo-Länge 0 eindeutig).
     let remaining_fields = f.rest().iter().filter(|&&b| b == b',').count() + 1;
-    anyhow::ensure!(n <= remaining_fields / 9, "Cb enthält weniger Felder als für {n} Puffer benötigt");
+    anyhow::ensure!(
+        n <= remaining_fields / 9,
+        tr_fmt!("Cb enthält weniger Felder als für {n} Puffer benötigt", "Cb has too few fields for {n} buffers")
+    );
     let has_new_event = user_bytes == 0 && n.checked_mul(11) == Some(remaining_fields);
 
     let mut out = Vec::with_capacity(n);
@@ -233,7 +238,10 @@ fn parse_cb(content: &[u8]) -> Result<Vec<BufferInfo>> {
         };
         out.push(b);
         if i + 1 < n {
-            anyhow::ensure!(user_bytes <= f.rest().len(), "Cb: Userinfo überschreitet den Key-Inhalt");
+            anyhow::ensure!(
+                user_bytes <= f.rest().len(),
+                tr!("Cb: Userinfo überschreitet den Key-Inhalt", "Cb: user information exceeds the key length")
+            );
             f.skip_bytes(user_bytes);
             if has_new_event {
                 let _ = f.int();

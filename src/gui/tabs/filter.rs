@@ -17,7 +17,10 @@ use crate::report::{AnalysisOutput, PlotSpec, Series, Table, fmt_num};
 /// Rückgabe: gefüllte Werte und Anzahl ersetzter Stellen.
 pub fn fill_gaps(v: &[f64]) -> anyhow::Result<(Vec<f64>, usize)> {
     let good: Vec<usize> = (0..v.len()).filter(|&i| v[i].is_finite()).collect();
-    anyhow::ensure!(good.len() >= 2, "Zu wenige gültige Werte zum Filtern");
+    anyhow::ensure!(
+        good.len() >= 2,
+        tr!("Zu wenige gültige Werte zum Filtern", "Too few valid samples to apply the filter")
+    );
     if good.len() == v.len() {
         return Ok((v.to_vec(), 0));
     }
@@ -61,16 +64,24 @@ pub fn filter_channel(ch: &Channel, fs: f64, spec: &FilterSpec) -> anyhow::Resul
         let nyq = fs / 2.0;
         anyhow::ensure!(
             spec.f1 > 0.0 && spec.f1 < nyq,
-            "Grenzfrequenz {} Hz muss zwischen 0 und fs/2 = {} Hz liegen",
-            fmt_num(spec.f1),
-            fmt_num(nyq)
+            "{}",
+            tr_fmt!(
+                "Grenzfrequenz {} Hz muss zwischen 0 und fs/2 = {} Hz liegen",
+                "Cutoff frequency {} Hz must be between 0 and fs/2 = {} Hz",
+                fmt_num(spec.f1),
+                fmt_num(nyq)
+            )
         );
         if spec.kind.needs_second_freq() {
             anyhow::ensure!(
                 spec.f2 > spec.f1 && spec.f2 < nyq,
-                "Obere Grenzfrequenz muss über {} Hz und unter fs/2 = {} Hz liegen",
-                fmt_num(spec.f1),
-                fmt_num(nyq)
+                "{}",
+                tr_fmt!(
+                    "Obere Grenzfrequenz muss über {} Hz und unter fs/2 = {} Hz liegen",
+                    "Upper cutoff must be above {} Hz and below fs/2 = {} Hz",
+                    fmt_num(spec.f1),
+                    fmt_num(nyq)
+                )
             );
         }
     }
@@ -84,57 +95,72 @@ pub fn filter_channel(ch: &Channel, fs: f64, spec: &FilterSpec) -> anyhow::Resul
     }
     let desc = spec.describe();
     let new = Channel {
-        name: format!("{} gefiltert", ch.name),
+        name: tr_fmt!("{} gefiltert", "{} filtered", ch.name),
         unit: ch.unit.clone(),
-        comment: format!("gefiltert: {desc} (aus „{}“)", ch.name),
+        comment: tr_fmt!("gefiltert: {desc} (aus „{}“)", "filtered: {desc} (from “{}”)", ch.name),
         values: y,
         x: ch.x.clone(),
         x_is_time: ch.x_is_time,
         x_unit: ch.x_unit.clone(),
         source_x_unit: ch.source_x_unit.clone(),
     };
-    let mut out = AnalysisOutput::new("Signalaufbereitung", format!("Filter: {desc}"), ch.label());
+    let mut out = AnalysisOutput::new(tr!("Signalaufbereitung", "Signal conditioning"), format!("Filter: {desc}"), ch.label());
     let u = ch.unit.as_str();
     let (r0, r1) = (rms(&ch.values), rms(&new.values));
     out.tables.push(Table::key_values(
-        "Filterwirkung",
+        tr!("Filterwirkung", "Filter effect"),
         vec![
             ("Filter", desc.clone().into(), ""),
-            ("Abtastrate", fs.into(), "Hz"),
-            ("Effektivwert vorher", r0.into(), u),
-            ("Effektivwert nachher", r1.into(), u),
-            ("Schwingbreite vorher", span(&ch.values).into(), u),
-            ("Schwingbreite nachher", span(&new.values).into(), u),
-            ("Überbrückte Lücken (NaN)", gaps.into(), "Werte"),
+            (tr!("Abtastrate", "Sample rate"), fs.into(), "Hz"),
+            (tr!("Effektivwert vorher", "RMS before"), r0.into(), u),
+            (tr!("Effektivwert nachher", "RMS after"), r1.into(), u),
+            (tr!("Schwingbreite vorher", "Peak-to-peak before"), span(&ch.values).into(), u),
+            (tr!("Schwingbreite nachher", "Peak-to-peak after"), span(&new.values).into(), u),
+            (tr!("Überbrückte Lücken (NaN)", "Interpolated gaps (NaN)"), gaps.into(), tr!("Werte", "Samples")),
         ],
     ));
-    out.summary
-        .push(format!("Neuer Kanal „{}“ angelegt (steht links in der Kanalauswahl).", new.name));
+    out.summary.push(tr_fmt!(
+        "Neuer Kanal „{}“ angelegt (steht links in der Kanalauswahl).",
+        "Created channel “{}”. It is available in the channel list on the left.",
+        new.name
+    ));
     if r0 > 0.0 {
-        out.summary.push(format!(
+        out.summary.push(tr_fmt!(
             "Effektivwert {} → {} {u} ({} % bleiben erhalten).",
+            "RMS {} → {} {u} ({}% of the original).",
             fmt_num(r0),
             fmt_num(r1),
             fmt_num((r1 / r0 * 1000.0).round() / 10.0)
         ));
     }
     if spec.kind.uses_frequency() {
-        out.summary
-            .push("Nullphasig gefiltert (vorwärts und rückwärts) – keine zeitliche Verschiebung.".into());
+        out.summary.push(
+            tr!(
+                "Nullphasig gefiltert (vorwärts und rückwärts) – keine zeitliche Verschiebung.",
+                "Zero-phase filtering runs forward and backward to avoid shifting the signal in time."
+            )
+            .into(),
+        );
     }
     if gaps > 0 {
-        out.summary
-            .push(format!("{gaps} fehlende Werte wurden zum Filtern überbrückt und bleiben im Ergebnis leer."));
+        out.summary.push(tr_fmt!(
+            "{gaps} fehlende Werte wurden zum Filtern überbrückt und bleiben im Ergebnis leer.",
+            "Interpolated {gaps} missing values for filtering. The result still marks those samples as missing."
+        ));
     }
     let x = ch.x_values();
     let (xa, ya) = decimate_minmax(&x, &ch.values, 4000);
     let (xb, yb) = decimate_minmax(&x, &new.values, 4000);
-    let x_label = if ch.x_is_time { "Zeit [s]".to_string() } else { format!("x [{}]", ch.x_unit) };
+    let x_label = if ch.x_is_time {
+        tr!("Zeit [s]", "Time [s]").to_string()
+    } else {
+        format!("x [{}]", ch.x_unit)
+    };
     out.plots.push(PlotSpec::xy(
-        format!("Vergleich – {}", ch.name),
+        tr_fmt!("Vergleich – {}", "Comparison – {}", ch.name),
         x_label,
         if u.is_empty() { "Amplitude".to_string() } else { format!("Amplitude [{u}]") },
-        vec![Series::line("Original", xa, ya), Series::line("gefiltert", xb, yb)],
+        vec![Series::line("Original", xa, ya), Series::line(tr!("gefiltert", "Filtered"), xb, yb)],
     ));
     Ok((new, out))
 }
@@ -145,79 +171,114 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         let f = &mut app.state.p.filter;
         combo(ui, "filter-kind", "", &mut f.kind, &FilterKind::ALL, FilterKind::name);
         if f.kind.uses_frequency() {
-            let l1 = if f.kind.needs_second_freq() { "von" } else { "Grenzfrequenz" };
+            let l1 = if f.kind.needs_second_freq() {
+                tr!("von", "from")
+            } else {
+                tr!("Grenzfrequenz", "Cutoff frequency")
+            };
             num(ui, l1, &mut f.f1, 0.0001..=1e9, 0.5, "Hz");
             if f.kind.needs_second_freq() {
-                num(ui, "bis", &mut f.f2, 0.0001..=1e9, 0.5, "Hz");
+                num(ui, tr!("bis", "to"), &mut f.f2, 0.0001..=1e9, 0.5, "Hz");
             }
-            int(ui, "Ordnung", &mut f.order, 1..=10);
+            int(ui, tr!("Ordnung", "Order"), &mut f.order, 1..=10);
             if f.kind.is_chebyshev() {
-                num(ui, "Welligkeit", &mut f.ripple_db, 0.01..=6.0, 0.05, "dB");
+                num(ui, tr!("Welligkeit", "Ripple"), &mut f.ripple_db, 0.01..=6.0, 0.05, "dB");
             }
         } else {
-            int(ui, "Fensterlänge", &mut f.order, 3..=100_001);
-            ui.label("Werte");
+            int(ui, tr!("Fensterlänge", "Window length"), &mut f.order, 3..=100_001);
+            ui.label(tr!("Werte", "Samples"));
             if f.kind == FilterKind::SavitzkyGolay {
-                int(ui, "Polynomgrad", &mut f.poly, 1..=10);
+                int(ui, tr!("Polynomgrad", "Polynomial degree"), &mut f.poly, 1..=10);
             }
         }
         if run_tip(
             ui,
-            "Filtern → neuer Kanal",
-            "Legt den gefilterten Hauptkanal als zusätzlichen Kanal an.\nDanach steht er für alle anderen Auswertungen zur Verfügung.",
+            tr!("Filtern → neuer Kanal", "Filter into new channel"),
+            tr!(
+                "Legt den gefilterten Hauptkanal als zusätzlichen Kanal an.\nDanach steht er für alle anderen Auswertungen zur Verfügung.",
+                "Create a new channel from the filtered primary channel.\nIt can then be used in any analysis."
+            ),
         ) {
             filter_action(app);
         }
     });
     ui.horizontal_wrapped(|ui| {
-        section(ui, "Qualität");
+        section(ui, tr!("Qualität", "Quality"));
         if run_tip(
             ui,
-            "Datenqualität prüfen",
-            "Signal-Rausch-Abstand, Klirrfaktor, Drift, Offset, Rauschboden, Ausreißer und Übersteuerung (Clipping) mit Gesamtbewertung",
+            tr!("Datenqualität prüfen", "Check data quality"),
+            tr!(
+                "Signal-Rausch-Abstand, Klirrfaktor, Drift, Offset, Rauschboden, Ausreißer und Übersteuerung (Clipping) mit Gesamtbewertung",
+                "Signal-to-noise ratio, harmonic distortion, drift, offset, noise floor, outliers, clipping and an overall quality rating"
+            ),
         ) && let Some(s) = primary(app)
         {
-            app.analyze("Datenqualität", move || Ok(vec![quality::quality_analysis(&s)]));
+            app.analyze(tr!("Datenqualität", "Data quality"), move || Ok(vec![quality::quality_analysis(&s)]));
         }
         ui.separator();
-        section(ui, "Ausreißer");
-        num(ui, "Erwarteter Anteil", &mut app.state.p.contamination, 0.0001..=0.5, 0.001, "");
+        section(ui, tr!("Ausreißer", "Outliers"));
+        num(
+            ui,
+            tr!("Erwarteter Anteil", "Expected fraction"),
+            &mut app.state.p.contamination,
+            0.0001..=0.5,
+            0.001,
+            "",
+        );
         if run_tip(
             ui,
-            "Ausreißer suchen",
-            "Vergleich mehrerer Verfahren: Z-Score, robuster Z-Score, IQR, Isolation Forest, DBSCAN, LOF",
+            tr!("Ausreißer suchen", "Detect outliers"),
+            tr!(
+                "Vergleich mehrerer Verfahren: Z-Score, robuster Z-Score, IQR, Isolation Forest, DBSCAN, LOF",
+                "Compare several methods: z-score, robust z-score, IQR, Isolation Forest, DBSCAN and LOF"
+            ),
         ) {
             let c = app.state.p.contamination;
             if let Some(s) = primary(app) {
-                app.analyze("Ausreißer", move || Ok(vec![anomaly::anomaly_analysis(&s, c)]));
+                app.analyze(tr!("Ausreißer", "Outliers"), move || Ok(vec![anomaly::anomaly_analysis(&s, c)]));
             }
         }
     });
     ui.horizontal_wrapped(|ui| {
-        section(ui, "Messunsicherheit (GUM)");
-        num(ui, "Erweiterungsfaktor k", &mut app.state.p.coverage_k, 1.0..=4.0, 0.05, "");
+        section(ui, tr!("Messunsicherheit (GUM)", "Measurement uncertainty (GUM)"));
+        num(
+            ui,
+            tr!("Erweiterungsfaktor k", "Coverage factor k"),
+            &mut app.state.p.coverage_k,
+            1.0..=4.0,
+            0.05,
+            "",
+        );
         if run_tip(
             ui,
-            "Unsicherheit berechnen",
-            "Typ A aus der Streuung der Messwerte, Typ B aus den Beiträgen unten (Kalibrierschein, Datenblatt …)",
+            tr!("Unsicherheit berechnen", "Calculate uncertainty"),
+            tr!(
+                "Typ A aus der Streuung der Messwerte, Typ B aus den Beiträgen unten (Kalibrierschein, Datenblatt …)",
+                "Type A from the spread of measured values; Type B from the contributions below (calibration certificate, datasheet, etc.)"
+            ),
         ) {
             let (tb, k) = (app.state.p.type_b.clone(), app.state.p.coverage_k);
             if let Some(s) = primary(app) {
-                app.analyze("Messunsicherheit", move || Ok(vec![uncertainty::gum(&s, &tb, k)]));
+                app.analyze(tr!("Messunsicherheit", "Measurement uncertainty"), move || {
+                    Ok(vec![uncertainty::gum(&s, &tb, k)])
+                });
             }
         }
     });
-    egui::CollapsingHeader::new(format!("Beiträge Typ B ({})", app.state.p.type_b.len()))
+    egui::CollapsingHeader::new(tr_fmt!("Beiträge Typ B ({})", "Type B contributions ({})", app.state.p.type_b.len()))
         .id_salt("typeb")
         .show(ui, |ui| {
-            ui.weak("Halbbreite bei Rechteck/Dreieck, erweiterte Unsicherheit (k = 2) bei Normalverteilung – in der Einheit des Hauptkanals.");
+            ui.weak(tr!(
+                "Halbbreite bei Rechteck/Dreieck, erweiterte Unsicherheit (k = 2) bei Normalverteilung – in der Einheit des Hauptkanals.",
+                "Enter the half-width for rectangular and triangular distributions, or expanded uncertainty (k = 2) for a normal distribution, in the primary channel’s unit.",
+            ));
             let mut remove = None;
             for (i, b) in app.state.p.type_b.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut b.name).desired_width(200.0));
                     ui.add(egui::DragValue::new(&mut b.half_width).speed(0.001).max_decimals(6));
                     combo(ui, &format!("tb-dist-{i}"), "", &mut b.distribution, &Distribution::ALL, Distribution::name);
-                    if ui.small_button("✖").on_hover_text("Beitrag entfernen").clicked() {
+                    if ui.small_button("✖").on_hover_text(tr!("Beitrag entfernen", "Remove contribution")).clicked() {
                         remove = Some(i);
                     }
                 });
@@ -225,9 +286,9 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
             if let Some(i) = remove {
                 app.state.p.type_b.remove(i);
             }
-            if ui.button("➕ Beitrag").clicked() {
+            if ui.button(tr!("➕ Beitrag", "➕ Contribution")).clicked() {
                 app.state.p.type_b.push(TypeB {
-                    name: format!("Beitrag {}", app.state.p.type_b.len() + 1),
+                    name: tr_fmt!("Beitrag {}", "Contribution {}", app.state.p.type_b.len() + 1),
                     half_width: 0.0,
                     distribution: Distribution::Rectangular,
                 });
@@ -244,15 +305,23 @@ fn filter_action(app: &mut App) {
     let Some(fs) = app.state.fs_override().or(ch.sample_rate()) else {
         log_err(
             app,
-            anyhow::anyhow!("Kanal '{}': Abtastrate unbekannt – bitte links „Abtastrate überschreiben“ setzen", ch.name),
+            anyhow::anyhow!(
+                "{}",
+                tr_fmt!(
+                    "Kanal '{}': Abtastrate unbekannt – bitte links „Abtastrate überschreiben“ setzen",
+                    "Channel '{}': unknown sample rate. Set “Override sample rate” on the left.",
+                    ch.name
+                )
+            ),
         );
         return;
     };
     if ch.sampling_irregularity() > 0.01 && app.state.p.filter.kind.uses_frequency() {
         app.state.log(
             crate::gui::state::LogLevel::Warn,
-            format!(
+            tr_fmt!(
                 "Kanal '{}' ist ungleichmäßig abgetastet – Filter rechnet mit der mittleren Abtastrate {} Hz",
+                "Channel '{}' is sampled irregularly. The filter uses the estimated sample rate of {} Hz.",
                 ch.name,
                 fmt_num(fs)
             ),
@@ -273,6 +342,7 @@ fn filter_action(app: &mut App) {
 mod tests {
     use super::*;
     use crate::data::XAxis;
+    use crate::locale::Language;
 
     #[test]
     fn gaps_are_bridged_and_restored() {
@@ -306,8 +376,22 @@ mod tests {
         // 200-Hz-Anteil entfernt: RMS ≈ 1/√2
         let r = rms(&new.values[200..1800]);
         assert!((r - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.02, "rms {r}");
-        assert!(new.comment.starts_with("gefiltert"));
+        assert!(new.is_derived());
         assert_eq!(out.plots.len(), 1);
+        assert_eq!(out.tables[0].title, "Filterwirkung");
+
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    Language::English.set();
+                    let (new, out) = filter_channel(&ch, fs, &spec).unwrap();
+                    assert!(new.is_derived());
+                    assert_eq!(new.name, "a filtered");
+                    assert_eq!(out.tables[0].title, "Filter effect");
+                })
+                .join()
+                .unwrap();
+        });
         assert!(filter_channel(&ch, fs, &FilterSpec { f1: 600.0, ..spec }).is_err());
     }
 }

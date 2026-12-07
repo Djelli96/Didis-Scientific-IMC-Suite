@@ -19,25 +19,31 @@ fn sources(app: &App) -> Vec<Table> {
             f.ds.source
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| format!("Datei {}", k + 1));
+                .unwrap_or_else(|| tr_fmt!("Datei {}", "File {}", k + 1));
         let mut t = Table::new(
-            format!("Datengrundlage: {name}"),
+            tr_fmt!("Datengrundlage: {name}", "Data source: {name}"),
             &[
-                "Kanal",
-                "Einheit",
-                "Werte",
-                "Abtastrate [Hz]",
-                "Dauer [s]",
-                "Zeiteinheit in Datei",
-                "Skalierung / Herkunft",
+                tr!("Kanal", "Channel"),
+                tr!("Einheit", "Unit"),
+                tr!("Werte", "Samples"),
+                tr!("Abtastrate [Hz]", "Sample rate [Hz]"),
+                tr!("Dauer [s]", "Duration [s]"),
+                tr!("Zeiteinheit in Datei", "Time unit in source file"),
+                tr!("Skalierung / Herkunft", "Scaling / origin"),
             ],
         );
         for (i, c) in f.ds.channels.iter().enumerate() {
             let r = f.reports.get(i).filter(|r| r.name == c.name);
-            let origin = if c.comment.starts_with("berechnet") || c.comment.starts_with("gefiltert") {
+            let origin = if c.is_derived() {
                 c.comment.clone()
             } else if let Some(r) = r {
-                format!("roh × {} + {} ({})", fmt_num(r.factor), fmt_num(r.offset), r.number_format)
+                tr_fmt!(
+                    "roh × {} + {} ({})",
+                    "raw × {} + {} ({})",
+                    fmt_num(r.factor),
+                    fmt_num(r.offset),
+                    r.number_format
+                )
             } else {
                 "–".into()
             };
@@ -84,13 +90,13 @@ pub fn file_stem(title: &str) -> String {
         .map(|c| if r#"\/:*?"<>|"#.contains(c) || c.is_control() { '_' } else { c })
         .collect();
     let s = s.trim().trim_end_matches('.').to_string();
-    if s.is_empty() { "Bericht".into() } else { s }
+    if s.is_empty() { tr!("Bericht", "Report").into() } else { s }
 }
 
 fn export_one(app: &mut App, fmt: ExportFormat) {
     let stem = file_stem(&app.state.meta.title);
     let Some(path) = rfd::FileDialog::new()
-        .set_title(format!("{} speichern", fmt.name()))
+        .set_title(tr_fmt!("{} speichern", "Save {}", fmt.name()))
         .add_filter(fmt.name(), &[fmt.extension()])
         .set_file_name(format!("{stem}.{}", fmt.extension()))
         .save_file()
@@ -111,12 +117,15 @@ fn export_one(app: &mut App, fmt: ExportFormat) {
 }
 
 fn export_all(app: &mut App) {
-    let Some(dir) = rfd::FileDialog::new().set_title("Ordner für alle Berichtsformate").pick_folder() else {
+    let Some(dir) = rfd::FileDialog::new()
+        .set_title(tr!("Ordner für alle Berichtsformate", "Folder for all report formats"))
+        .pick_folder()
+    else {
         return;
     };
     let stem = file_stem(&app.state.meta.title);
     let data = report_data(app);
-    app.spawn("Export alle Formate", move || {
+    app.spawn(tr!("Export alle Formate", "Export all formats"), move || {
         // Diagramme nur einmal rendern und für alle Formate verwenden
         let composed = document::compose(&data)?;
         let p = |f: ExportFormat| -> PathBuf { dir.join(format!("{stem}.{}", f.extension())) };
@@ -137,36 +146,42 @@ fn meta_field(ui: &mut egui::Ui, label: &str, v: &mut String, hint: &str) {
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
     egui::ScrollArea::vertical().id_salt("report-scroll").auto_shrink([false, false]).show(ui, |ui| {
-        ui.heading("Bericht");
-        ui.weak("Ergebnisse in den Registern mit „➕ In Bericht übernehmen“ sammeln, hier ordnen und exportieren. Microsoft Office wird dafür nicht benötigt.");
+        ui.heading(tr!("Bericht", "Report"));
+        ui.weak(tr!(
+            "Ergebnisse in den Registern mit „➕ In Bericht übernehmen“ sammeln, hier ordnen und exportieren. Microsoft Office wird dafür nicht benötigt.",
+            "Use “➕ Add to report” in the analysis tabs, then arrange and export the results here. Microsoft Office is not required."
+        ));
         ui.add_space(6.0);
 
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
-            ui.strong("Deckblatt");
+            ui.strong(tr!("Deckblatt", "Cover page"));
             egui::Grid::new("meta").num_columns(2).spacing([10.0, 4.0]).min_col_width(130.0).show(ui, |ui| {
                 let m = &mut app.state.meta;
-                meta_field(ui, "Titel", &mut m.title, "Messbericht");
-                meta_field(ui, "Untertitel", &mut m.subtitle, "z. B. Schwingungsmessung Antrieb");
-                meta_field(ui, "Projekt", &mut m.project, "");
-                meta_field(ui, "Prüfling / Messobjekt", &mut m.test_object, "");
-                meta_field(ui, "Bearbeiter", &mut m.author, "");
-                meta_field(ui, "Firma / Abteilung", &mut m.company, "");
-                meta_field(ui, "Datum", &mut m.date, "");
-                ui.label("Bemerkung");
+                meta_field(ui, tr!("Titel", "Title"), &mut m.title, tr!("Messbericht", "Measurement report"));
+                meta_field(ui, tr!("Untertitel", "Subtitle"), &mut m.subtitle, tr!("z. B. Schwingungsmessung Antrieb", "e.g. Drive vibration measurements"));
+                meta_field(ui, tr!("Projekt", "Project"), &mut m.project, "");
+                meta_field(ui, tr!("Prüfling / Messobjekt", "Test specimen / measurement object"), &mut m.test_object, "");
+                meta_field(ui, tr!("Bearbeiter", "Author"), &mut m.author, "");
+                meta_field(ui, tr!("Firma / Abteilung", "Company / department"), &mut m.company, "");
+                meta_field(ui, tr!("Datum", "Date"), &mut m.date, "");
+                ui.label(tr!("Bemerkung", "Comment"));
                 ui.add(egui::TextEdit::multiline(&mut m.comment).desired_rows(3).desired_width(f32::INFINITY));
                 ui.end_row();
             });
 
             let ui = &mut cols[1];
-            ui.strong("Optionen");
-            ui.checkbox(&mut app.state.include_sources, "Datengrundlage aufnehmen (Dateien, Kanäle, Abtastraten, Skalierung)");
-            ui.checkbox(&mut app.state.include_plots, "Diagramme aufnehmen");
+            ui.strong(tr!("Optionen", "Options"));
+            ui.checkbox(
+                &mut app.state.include_sources,
+                tr!("Datengrundlage aufnehmen (Dateien, Kanäle, Abtastraten, Skalierung)", "Include data sources (files, channels, sample rates, scaling)"),
+            );
+            ui.checkbox(&mut app.state.include_plots, tr!("Diagramme aufnehmen", "Include charts"));
             ui.add_space(10.0);
             ui.strong("Export");
             let empty = app.state.report.is_empty();
             if empty {
-                ui.label(RichText::new("Der Bericht ist noch leer – erst Ergebnisse übernehmen.").color(egui::Color32::from_rgb(200, 130, 0)));
+                ui.label(RichText::new(tr!("Der Bericht ist noch leer – erst Ergebnisse übernehmen.", "The report is empty. Add some results first.")).color(egui::Color32::from_rgb(200, 130, 0)));
             }
             ui.add_enabled_ui(!empty && !app.worker.busy(), |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -176,14 +191,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         }
                     }
                 });
-                if ui.button(RichText::new("💾 Alle Formate in einen Ordner …").strong()).clicked() {
+                if ui.button(RichText::new(tr!("💾 Alle Formate in einen Ordner …", "💾 Export all formats to a folder …")).strong()).clicked() {
                     export_all(app);
                 }
             });
             if app.worker.busy() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.weak("läuft …");
+                    ui.weak(tr!("läuft …", "working …"));
                 });
             }
         });
@@ -191,10 +206,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.add_space(10.0);
         ui.separator();
         ui.horizontal(|ui| {
-            ui.strong(format!("Inhalt ({} Abschnitte)", app.state.report.len()));
-            if !app.state.report.is_empty() && ui.small_button("🗑 Bericht leeren").clicked() {
+            ui.strong(tr_fmt!("Inhalt ({} Abschnitte)", "Contents (sections: {})", app.state.report.len()));
+            if !app.state.report.is_empty() && ui.small_button(tr!("🗑 Bericht leeren", "🗑 Clear report")).clicked() {
                 app.state.report.clear();
-                app.state.log(LogLevel::Info, "Bericht geleert");
+                app.state.log(LogLevel::Info, tr!("Bericht geleert", "Report cleared"));
             }
         });
         let n = app.state.report.len();
@@ -204,15 +219,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 ui.label(format!("{}.", i + 1));
                 ui.label(RichText::new(section_title(r)).strong());
                 ui.label(RichText::new(&r.section).weak());
-                ui.label(format!("{} Tab. · {} Diagr.", r.tables.len(), r.plots.len()));
+                ui.label(tr_fmt!("{} Tab. · {} Diagr.", "Tables: {} · Charts: {}", r.tables.len(), r.plots.len()));
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(i > 0, egui::Button::new("⬆").small()).on_hover_text("nach oben").clicked() {
+                    if ui.add_enabled(i > 0, egui::Button::new("⬆").small()).on_hover_text(tr!("nach oben", "move up")).clicked() {
                         action = Some((i, -1));
                     }
-                    if ui.add_enabled(i + 1 < n, egui::Button::new("⬇").small()).on_hover_text("nach unten").clicked() {
+                    if ui.add_enabled(i + 1 < n, egui::Button::new("⬇").small()).on_hover_text(tr!("nach unten", "move down")).clicked() {
                         action = Some((i, 1));
                     }
-                    if ui.small_button("✖").on_hover_text("entfernen").clicked() {
+                    if ui.small_button("✖").on_hover_text(tr!("entfernen", "remove")).clicked() {
                         action = Some((i, 0));
                     }
                 });
@@ -229,8 +244,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         }
         if n > 0 {
             ui.add_space(6.0);
-            ui.weak("PDF und Word fassen Abschnitte desselben Kapitels (z. B. Schwingung) zusammen; die Kapitel erscheinen in der Reihenfolge ihres ersten Abschnitts.");
-            egui::CollapsingHeader::new("Textvorschau").id_salt("report-preview").show(ui, |ui| {
+            ui.weak(tr!(
+                "PDF und Word fassen Abschnitte desselben Kapitels (z. B. Schwingung) zusammen; die Kapitel erscheinen in der Reihenfolge ihres ersten Abschnitts.",
+                "PDF and Word group sections by chapter (e.g. Vibration), in the order each chapter first appears."
+            ));
+            egui::CollapsingHeader::new(tr!("Textvorschau", "Text preview")).id_salt("report-preview").show(ui, |ui| {
                 let text = report::to_text(&report_data(app));
                 egui::ScrollArea::vertical().id_salt("report-preview-scroll").max_height(400.0).show(ui, |ui| {
                     ui.label(RichText::new(text).monospace());

@@ -20,9 +20,9 @@ impl Value {
             Value::Text(s) => s.clone(),
             Value::Bool(b) => {
                 if *b {
-                    "ja".into()
+                    tr!("ja", "yes").into()
                 } else {
-                    "nein".into()
+                    tr!("nein", "no").into()
                 }
             }
         }
@@ -65,7 +65,7 @@ impl From<bool> for Value {
     }
 }
 
-/// Zahl mit bis zu 6 signifikanten Stellen, deutsches Dezimalkomma.
+/// Zahl mit bis zu 6 signifikanten Stellen und lokalisiertem Dezimaltrennzeichen.
 pub fn fmt_num(v: f64) -> String {
     if v.is_nan() {
         return "–".into();
@@ -87,7 +87,11 @@ pub fn fmt_num(v: f64) -> String {
         let digits = (6 - (a.log10().floor() as i32 + 1)).clamp(0, 9) as usize;
         trim_zeros(&format!("{v:.digits$}"))
     };
-    s.replace('.', ",")
+    if crate::locale::Language::current() == crate::locale::Language::German {
+        s.replace('.', ",")
+    } else {
+        s
+    }
 }
 
 fn trim_zeros(s: &str) -> String {
@@ -117,7 +121,7 @@ impl Table {
 
     /// Zweispaltige Tabelle „Kennwert | Wert | Einheit“.
     pub fn key_values(title: impl Into<String>, rows: Vec<(&str, Value, &str)>) -> Self {
-        let mut t = Table::new(title, &["Kennwert", "Wert", "Einheit"]);
+        let mut t = Table::new(title, &[tr!("Kennwert", "Metric"), tr!("Wert", "Value"), tr!("Einheit", "Unit")]);
         for (k, v, u) in rows {
             t.rows.push(vec![Value::Text(k.to_string()), v, Value::Text(u.to_string())]);
         }
@@ -159,10 +163,10 @@ impl Table {
             }
         }
         if self.rows.len() > max_rows {
-            let _ = writeln!(out, "… {} weitere Zeilen", self.rows.len() - max_rows);
+            let _ = writeln!(out, "{}", tr_fmt!("… {} weitere Zeilen", "… {} more rows", self.rows.len() - max_rows));
         }
         if let Some(n) = &self.note {
-            let _ = writeln!(out, "Hinweis: {n}");
+            let _ = writeln!(out, "{}", tr_fmt!("Hinweis: {n}", "Note: {n}"));
         }
         out
     }

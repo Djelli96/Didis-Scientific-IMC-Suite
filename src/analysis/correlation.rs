@@ -172,11 +172,15 @@ pub fn matrix(ds: &Dataset, names: &[String], method: Method) -> AnalysisOutput 
         }
     }
     let labels: Vec<String> = chans.iter().map(|c| c.name.clone()).collect();
-    let mut out = AnalysisOutput::new("Korrelation", format!("Korrelationsmatrix ({})", method.name()), "alle Kanäle");
+    let mut out = AnalysisOutput::new(
+        tr!("Korrelation", "Correlation"),
+        tr_fmt!("Korrelationsmatrix ({})", "Correlation matrix ({})", method.name()),
+        tr!("alle Kanäle", "All channels"),
+    );
     let mut headers = vec![String::new()];
     headers.extend(labels.iter().cloned());
     let mut t = Table {
-        title: "Korrelationskoeffizienten".into(),
+        title: tr!("Korrelationskoeffizienten", "Correlation coefficients").into(),
         headers,
         ..Default::default()
     };
@@ -188,7 +192,7 @@ pub fn matrix(ds: &Dataset, names: &[String], method: Method) -> AnalysisOutput 
     out.tables.push(t);
     out.summary.extend(problems);
     out.plots.push(PlotSpec::Matrix {
-        title: format!("Korrelationsmatrix ({})", method.name()),
+        title: tr_fmt!("Korrelationsmatrix ({})", "Correlation matrix ({})", method.name()),
         labels,
         values: m,
     });
@@ -197,19 +201,29 @@ pub fn matrix(ds: &Dataset, names: &[String], method: Method) -> AnalysisOutput 
 
 /// Kreuzkorrelation zweier Kanäle mit Laufzeit, Phasenverschiebung und Synchronität.
 pub fn cross(ds: &Dataset, a_name: &str, b_name: &str) -> anyhow::Result<AnalysisOutput> {
-    let a = ds.find(a_name).ok_or_else(|| anyhow::anyhow!("Kanal '{a_name}' nicht gefunden"))?;
-    let b = ds.find(b_name).ok_or_else(|| anyhow::anyhow!("Kanal '{b_name}' nicht gefunden"))?;
+    let a = ds
+        .find(a_name)
+        .ok_or_else(|| anyhow::anyhow!(tr_fmt!("Kanal '{a_name}' nicht gefunden", "Channel '{a_name}' not found")))?;
+    let b = ds
+        .find(b_name)
+        .ok_or_else(|| anyhow::anyhow!(tr_fmt!("Kanal '{b_name}' nicht gefunden", "Channel '{b_name}' not found")))?;
     let (va, vb, fs) = align_pair(a, b)?;
     let xa = dsp::detrend_constant(&va);
     let xb = dsp::detrend_constant(&vb);
     let norm = xa.iter().map(|v| v * v).sum::<f64>().sqrt() * xb.iter().map(|v| v * v).sum::<f64>().sqrt();
     anyhow::ensure!(
         va[1..].iter().any(|v| *v != va[0]) && vb[1..].iter().any(|v| *v != vb[0]),
-        "Kreuzkorrelation für '{a_name}' und '{b_name}' nicht definiert: mindestens ein Signal ist konstant"
+        tr_fmt!(
+            "Kreuzkorrelation für '{a_name}' und '{b_name}' nicht definiert: mindestens ein Signal ist konstant",
+            "Cross-correlation is undefined for '{a_name}' and '{b_name}': at least one signal is constant"
+        )
     );
     anyhow::ensure!(
         norm.is_finite() && norm > 0.0,
-        "Kreuzkorrelation für '{a_name}' und '{b_name}' kann nicht normiert werden"
+        tr_fmt!(
+            "Kreuzkorrelation für '{a_name}' und '{b_name}' kann nicht normiert werden",
+            "Cross-correlation cannot be normalized for '{a_name}' and '{b_name}'"
+        )
     );
     let (lags, r) = xcorr(&xa, &xb);
     let rn: Vec<f64> = r.iter().map(|v| v / norm).collect();
@@ -234,32 +248,49 @@ pub fn cross(ds: &Dataset, a_name: &str, b_name: &str) -> anyhow::Result<Analysi
     let phase_deg = if k < fa.len() { (fa[k] * fb[k].conj()).arg().to_degrees() } else { f64::NAN };
 
     let pair = format!("{a_name} / {b_name}");
-    let mut out = AnalysisOutput::new("Korrelation", "Kreuzkorrelation", pair.clone());
+    let mut out = AnalysisOutput::new(tr!("Korrelation", "Correlation"), tr!("Kreuzkorrelation", "Cross-correlation"), pair.clone());
     out.tables.push(Table::key_values(
-        "Ergebnis",
+        tr!("Ergebnis", "Result"),
         vec![
-            ("Ausgewertete Werte (überlappend)", va.len().into(), ""),
-            ("Pearson-Korrelation (ohne Versatz)", pearson(&va, &vb).into(), ""),
-            ("Max. normierte Kreuzkorrelation (Synchronität)", rn[imax].into(), ""),
-            ("Versatz", lag.into(), "Samples"),
-            ("Zeitversatz", shift_s.into(), "s"),
-            ("Dominante Frequenz", sp.dominant_freq.into(), "Hz"),
-            ("Phasenverschiebung bei dieser Frequenz", phase_deg.into(), "°"),
+            (tr!("Ausgewertete Werte (überlappend)", "Samples in the overlap"), va.len().into(), ""),
+            (
+                tr!("Pearson-Korrelation (ohne Versatz)", "Pearson correlation (zero lag)"),
+                pearson(&va, &vb).into(),
+                "",
+            ),
+            (
+                tr!("Max. normierte Kreuzkorrelation (Synchronität)", "Peak normalized cross-correlation"),
+                rn[imax].into(),
+                "",
+            ),
+            (tr!("Versatz", "Lag"), lag.into(), "Samples"),
+            (tr!("Zeitversatz", "Time lag"), shift_s.into(), "s"),
+            (tr!("Dominante Frequenz", "Dominant frequency"), sp.dominant_freq.into(), "Hz"),
+            (
+                tr!("Phasenverschiebung bei dieser Frequenz", "Phase shift at this frequency"),
+                phase_deg.into(),
+                "°",
+            ),
         ],
     ));
-    out.summary.push(format!(
+    out.summary.push(tr_fmt!(
         "{a_name} ist gegenüber {b_name} um {} ms {} (Korrelation {}).",
+        "{a_name} is {} ms {} relative to {b_name} (correlation {}).",
         fmt_num(shift_s.abs() * 1000.0),
-        if shift_s >= 0.0 { "verzögert" } else { "voraus" },
+        if shift_s >= 0.0 {
+            tr!("verzögert", "behind")
+        } else {
+            tr!("voraus", "ahead")
+        },
         fmt_num(rn[imax])
     ));
     let lag_s: Vec<f64> = lags.iter().map(|l| *l as f64 / fs).collect();
     let (lx, ly) = dsp::decimate_minmax(&lag_s, &rn, 4000);
     out.plots.push(
         PlotSpec::xy(
-            format!("Kreuzkorrelation {pair}"),
-            "Verschiebung [s]",
-            "normierte Korrelation",
+            tr_fmt!("Kreuzkorrelation {pair}", "Cross-correlation {pair}"),
+            tr!("Verschiebung [s]", "Lag [s]"),
+            tr!("normierte Korrelation", "Normalized correlation"),
             vec![Series::line("r(τ)", lx, ly)],
         )
         .with_vlines(vec![(shift_s, format!("{} s", fmt_num(shift_s)))]),
@@ -268,14 +299,17 @@ pub fn cross(ds: &Dataset, a_name: &str, b_name: &str) -> anyhow::Result<Analysi
     let (x1, y1) = dsp::decimate_minmax(&ta, &va, 3000);
     let (x2, y2) = dsp::decimate_minmax(&ta, &vb, 3000);
     out.plots.push(PlotSpec::xy(
-        format!("Zeitverlauf {pair}"),
-        "Zeit ab Überlappungsbeginn [s]",
-        "Wert",
+        tr_fmt!("Zeitverlauf {pair}", "Time traces: {pair}"),
+        tr!("Zeit ab Überlappungsbeginn [s]", "Time since start of overlap [s]"),
+        tr!("Wert", "Value"),
         vec![Series::line(a_name, x1, y1), Series::line(b_name, x2, y2)],
     ));
     out.data.push(DataBlock {
-        name: format!("XKorr {}", pair),
-        columns: vec![("Verschiebung [s]".into(), lx_full(&lag_s, 200_000)), ("r".into(), lx_full(&rn, 200_000))],
+        name: tr_fmt!("XKorr {}", "XCorr {}", pair),
+        columns: vec![
+            (tr!("Verschiebung [s]", "Lag [s]").into(), lx_full(&lag_s, 200_000)),
+            ("r".into(), lx_full(&rn, 200_000)),
+        ],
         chart: false,
         log_y: false,
     });
@@ -297,7 +331,7 @@ pub fn standard_pairs(ds: &Dataset, pairs: &[(&str, &str)]) -> (Vec<AnalysisOutp
                 Ok(o) => outs.push(o),
                 Err(e) => missing.push(format!("{a}/{b}: {e}")),
             },
-            _ => missing.push(format!("Kanalpaar {a}/{b} nicht im Datensatz")),
+            _ => missing.push(tr_fmt!("Kanalpaar {a}/{b} nicht im Datensatz", "Channel pair {a}/{b} not in the dataset")),
         }
     }
     (outs, missing)

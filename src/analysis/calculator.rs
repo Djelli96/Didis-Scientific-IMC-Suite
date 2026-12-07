@@ -46,7 +46,10 @@ fn lex(s: &str) -> Result<Vec<Tok>> {
                 i += 1;
             }
             '[' => {
-                let end = c[i + 1..].iter().position(|&x| x == ']').ok_or_else(|| anyhow!("']' fehlt"))?;
+                let end = c[i + 1..]
+                    .iter()
+                    .position(|&x| x == ']')
+                    .ok_or_else(|| anyhow!(tr!("']' fehlt", "Missing ']'")))?;
                 out.push(Tok::Chan(c[i + 1..i + 1 + end].iter().collect::<String>().trim().to_string()));
                 i += end + 2;
             }
@@ -70,7 +73,9 @@ fn lex(s: &str) -> Result<Vec<Tok>> {
                     }
                 }
                 let t: String = c[st..i].iter().collect();
-                out.push(Tok::Num(t.parse().map_err(|_| anyhow!("Ungültige Zahl '{t}'"))?));
+                out.push(Tok::Num(
+                    t.parse().map_err(|_| anyhow!(tr_fmt!("Ungültige Zahl '{t}'", "Invalid number '{t}'")))?,
+                ));
             }
             a if a.is_alphanumeric() || a == '_' => {
                 let st = i;
@@ -79,7 +84,7 @@ fn lex(s: &str) -> Result<Vec<Tok>> {
                 }
                 out.push(Tok::Ident(c[st..i].iter().collect()));
             }
-            _ => bail!("Unerwartetes Zeichen '{ch}'"),
+            _ => bail!(tr_fmt!("Unerwartetes Zeichen '{ch}'", "Unexpected character '{ch}'")),
         }
     }
     Ok(out)
@@ -151,7 +156,7 @@ impl Parser {
             Some(Tok::Chan(n)) => Ok(Expr::Chan(n)),
             Some(Tok::LParen) => {
                 let e = self.expr()?;
-                ensure!(self.next() == Some(Tok::RParen), "')' fehlt");
+                ensure!(self.next() == Some(Tok::RParen), tr!("')' fehlt", "Missing ')'"));
                 Ok(e)
             }
             Some(Tok::Ident(name)) => {
@@ -164,7 +169,7 @@ impl Parser {
                             match self.next() {
                                 Some(Tok::Comma) => continue,
                                 Some(Tok::RParen) => break,
-                                _ => bail!("',' oder ')' erwartet in {name}(…)"),
+                                _ => bail!(tr_fmt!("',' oder ')' erwartet in {name}(…)", "Expected ',' or ')' in {name}(…)")),
                             }
                         }
                     } else {
@@ -175,8 +180,8 @@ impl Parser {
                     Ok(Expr::Chan(name))
                 }
             }
-            Some(t) => bail!("Unerwartet: {t:?}"),
-            None => bail!("Formel unvollständig"),
+            Some(t) => bail!(tr_fmt!("Unerwartet: {t:?}", "Unexpected token: {t:?}")),
+            None => bail!(tr!("Formel unvollständig", "Incomplete formula")),
         }
     }
 }
@@ -223,10 +228,15 @@ impl Ctx<'_> {
                 "e" => Ok(Val::S(std::f64::consts::E)),
                 "g0" => Ok(Val::S(super::quantity::G0)),
                 "t" | "zeit" => {
-                    let base = self.base.as_ref().ok_or_else(|| anyhow!("'t' braucht vorher einen Kanal in der Formel"))?;
+                    let base = self.base.as_ref().ok_or_else(|| {
+                        anyhow!(tr!(
+                            "'t' braucht vorher einen Kanal in der Formel",
+                            "'t' requires a channel earlier in the formula"
+                        ))
+                    })?;
                     Ok(Val::V(base.x_values()))
                 }
-                _ => bail!("Unbekannter Kanal oder Name '{name}'"),
+                _ => bail!(tr_fmt!("Unbekannter Kanal oder Name '{name}'", "Unknown channel or name '{name}'")),
             }
         }
     }
@@ -250,7 +260,7 @@ impl Ctx<'_> {
             Expr::Call(name, args) => {
                 let vals: Vec<Val> = args.iter().map(|a| self.eval(a)).collect::<Result<_>>()?;
                 let one = |vals: &[Val]| -> Result<Val> {
-                    ensure!(vals.len() == 1, "{name}() erwartet ein Argument");
+                    ensure!(vals.len() == 1, tr_fmt!("{name}() erwartet ein Argument", "{name}() expects one argument"));
                     Ok(vals[0].clone())
                 };
                 match name.as_str() {
@@ -265,7 +275,7 @@ impl Ctx<'_> {
                     "db" => map1(one(&vals)?, |x| 20.0 * x.abs().log10()),
                     "sign" => map1(one(&vals)?, f64::signum),
                     "min" | "max" | "atan2" | "pow" => {
-                        ensure!(vals.len() == 2, "{name}() erwartet zwei Argumente");
+                        ensure!(vals.len() == 2, tr_fmt!("{name}() erwartet zwei Argumente", "{name}() expects two arguments"));
                         let f: fn(f64, f64) -> f64 = match name.as_str() {
                             "min" => f64::min,
                             "max" => f64::max,
@@ -279,8 +289,11 @@ impl Ctx<'_> {
                     "rms" => Val::S(dsp::rms(&vec_of(one(&vals)?))),
                     "detrend" => Val::V(dsp::detrend_constant(&vec_of(one(&vals)?))),
                     "diff" | "integral" => {
-                        let base = self.base.as_ref().ok_or_else(|| anyhow!("{name}() braucht einen Kanal"))?;
-                        let dt = base.dx().ok_or_else(|| anyhow!("Abtastschritt unbekannt"))?;
+                        let base = self
+                            .base
+                            .as_ref()
+                            .ok_or_else(|| anyhow!(tr_fmt!("{name}() braucht einen Kanal", "{name}() requires a channel")))?;
+                        let dt = base.dx().ok_or_else(|| anyhow!(tr!("Abtastschritt unbekannt", "Unknown sample interval")))?;
                         let v = vec_of(one(&vals)?);
                         Val::V(if name == "diff" {
                             dsp::integrate::derivative(&v, dt)
@@ -288,7 +301,7 @@ impl Ctx<'_> {
                             dsp::integrate::cumtrapz(&v, dt)
                         })
                     }
-                    _ => bail!("Unbekannte Funktion '{name}'"),
+                    _ => bail!(tr_fmt!("Unbekannte Funktion '{name}'", "Unknown function '{name}'")),
                 }
             }
         })
@@ -315,7 +328,15 @@ fn map2(a: Val, b: Val, f: fn(f64, f64) -> f64) -> Result<Val> {
         (Val::V(x), Val::S(y)) => Val::V(x.into_iter().map(|v| f(v, y)).collect()),
         (Val::S(x), Val::V(y)) => Val::V(y.into_iter().map(|v| f(x, v)).collect()),
         (Val::V(x), Val::V(y)) => {
-            ensure!(x.len() == y.len(), "Kanäle unterschiedlich lang ({} / {})", x.len(), y.len());
+            ensure!(
+                x.len() == y.len(),
+                tr_fmt!(
+                    "Kanäle unterschiedlich lang ({} / {})",
+                    "Channels have different lengths ({} / {})",
+                    x.len(),
+                    y.len()
+                )
+            );
             Val::V(x.into_iter().zip(y).map(|(a, b)| f(a, b)).collect())
         }
     })
@@ -324,13 +345,22 @@ fn map2(a: Val, b: Val, f: fn(f64, f64) -> f64) -> Result<Val> {
 /// Berechnet einen neuen Kanal aus `formula`.
 pub fn compute(ds: &Dataset, formula: &str, name: &str, unit: &str) -> Result<Channel> {
     let toks = lex(formula)?;
-    ensure!(!toks.is_empty(), "Formel ist leer");
+    ensure!(!toks.is_empty(), tr!("Formel ist leer", "Formula is empty"));
     let mut p = Parser { t: toks, p: 0 };
     let e = p.expr()?;
-    ensure!(p.p == p.t.len(), "Unerwarteter Rest in der Formel ab Position {}", p.p + 1);
+    ensure!(
+        p.p == p.t.len(),
+        tr_fmt!(
+            "Unerwarteter Rest in der Formel ab Position {}",
+            "Unexpected token in formula at position {}",
+            p.p + 1
+        )
+    );
     let mut ctx = Ctx { ds, base: None };
     let v = ctx.eval(&e)?;
-    let base = ctx.base.ok_or_else(|| anyhow!("Die Formel verwendet keinen Kanal"))?;
+    let base = ctx
+        .base
+        .ok_or_else(|| anyhow!(tr!("Die Formel verwendet keinen Kanal", "The formula does not use a channel")))?;
     let values = match v {
         Val::V(v) => v,
         Val::S(s) => vec![s; base.len()],
@@ -338,7 +368,7 @@ pub fn compute(ds: &Dataset, formula: &str, name: &str, unit: &str) -> Result<Ch
     Ok(Channel {
         name: name.to_string(),
         unit: unit.to_string(),
-        comment: format!("berechnet: {formula}"),
+        comment: tr_fmt!("berechnet: {formula}", "calculated: {formula}"),
         values,
         x: match &base.x {
             XAxis::Uniform { dx, x0 } => XAxis::Uniform { dx: *dx, x0: *x0 },

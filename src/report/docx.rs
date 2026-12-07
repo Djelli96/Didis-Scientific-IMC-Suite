@@ -8,9 +8,9 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use zip::write::SimpleFileOptions;
 
-use super::document::{Block, Composed, ReportData, xml_escape as x};
+use super::document::{Block, Composed, ReportData, creation_stamp, xml_escape as x};
 use super::model::{Table, Value};
-use crate::{APP_NAME, APP_VERSION};
+use crate::APP_NAME;
 
 /// Nutzbare Breite bei A4 mit 2 cm Rändern: 17 cm
 const CONTENT_EMU: i64 = 6_120_000;
@@ -115,14 +115,14 @@ fn document_xml(data: &ReportData, composed: &Composed) -> String {
         &run(APP_NAME, true, false, Some(22), Some("1C4D85")),
         "<w:spacing w:before=\"0\" w:after=\"1600\"/>",
     ));
-    let title = if data.meta.title.trim().is_empty() { "Messbericht" } else { &data.meta.title };
+    let title = data.meta.title_or_default();
     b.push_str(&para(Some("Title"), &run(title, false, false, None, None), ""));
     if !data.meta.subtitle.trim().is_empty() {
         b.push_str(&para(Some("Subtitle"), &run(&data.meta.subtitle, false, false, None, None), ""));
     }
     let rows = data.meta.rows();
     if !rows.is_empty() {
-        let mut t = Table::new("", &["Angabe", "Inhalt"]);
+        let mut t = Table::new("", &[tr!("Angabe", "Field"), tr!("Inhalt", "Value")]);
         for (k, v) in rows {
             t.push(vec![Value::Text(k), Value::Text(v)]);
         }
@@ -131,21 +131,21 @@ fn document_xml(data: &ReportData, composed: &Composed) -> String {
     }
     b.push_str(&para(
         None,
-        &run(
-            &format!("Erstellt mit {APP_NAME} {APP_VERSION} am {}", chrono::Local::now().format("%d.%m.%Y %H:%M")),
-            false,
-            true,
-            Some(16),
-            Some("666666"),
-        ),
+        &run(&creation_stamp(), false, true, Some(16), Some("666666")),
         "<w:spacing w:before=\"1200\"/>",
     ));
     b.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
     // Inhaltsverzeichnis (Word aktualisiert es beim Öffnen, siehe settings.xml)
-    b.push_str(&para(Some("TOCHeading"), &run("Inhalt", false, false, None, None), ""));
+    b.push_str(&para(Some("TOCHeading"), &run(tr!("Inhalt", "Contents"), false, false, None, None), ""));
     b.push_str(&para(
         None,
-        &field("TOC \\o \"1-2\" \\h \\z \\u", "Inhaltsverzeichnis wird beim Öffnen aktualisiert (F9)."),
+        &field(
+            "TOC \\o \"1-2\" \\h \\z \\u",
+            tr!(
+                "Inhaltsverzeichnis wird beim Öffnen aktualisiert (F9).",
+                "The table of contents updates when the document opens (F9)."
+            ),
+        ),
         "",
     ));
     // kein Seitenumbruch nötig: „Überschrift 1“ beginnt immer auf einer neuen Seite
@@ -169,7 +169,13 @@ fn document_xml(data: &ReportData, composed: &Composed) -> String {
             Block::Table(t) => b.push_str(&table_xml(t)),
             Block::Figure(i) => {
                 let f = &composed.figures[*i];
-                b.push_str(&image_xml(&format!("rIdImg{i}"), i + 1, &format!("Abbildung {}", i + 1), f.width, f.height));
+                b.push_str(&image_xml(
+                    &format!("rIdImg{i}"),
+                    i + 1,
+                    &tr_fmt!("Abbildung {}", "Figure {}", i + 1),
+                    f.width,
+                    f.height,
+                ));
                 b.push_str(&para(Some("Caption"), &run(&f.caption, false, false, None, None), ""));
             }
             Block::PageBreak => b.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>"),
@@ -218,9 +224,9 @@ fn footer_xml(date: &str) -> String {
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr>{}<w:r><w:tab/></w:r>{}{}{}{}</w:p></w:ftr>"#,
         run(date, false, false, None, None),
-        run("Seite ", false, false, None, None),
+        run(tr!("Seite ", "Page "), false, false, None, None),
         field("PAGE", "1"),
-        run(" von ", false, false, None, None),
+        run(tr!(" von ", " of "), false, false, None, None),
         field("NUMPAGES", "1")
     )
 }
@@ -262,15 +268,18 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
     rels.push_str("</Relationships>");
     put(&mut zip, "word/_rels/document.xml.rels", rels.as_bytes(), opt)?;
     put(&mut zip, "word/document.xml", document_xml(data, composed).as_bytes(), opt)?;
-    put(&mut zip, "word/styles.xml", STYLES.as_bytes(), opt)?;
+    let styles = STYLES.replace("de-DE", tr!("de-DE", "en-US"));
+    put(&mut zip, "word/styles.xml", styles.as_bytes(), opt)?;
+    let decimal = tr!(",", ".");
+    let separator = tr!(";", ",");
     put(
         &mut zip,
         "word/settings.xml",
-        br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:updateFields w:val="true"/><w:defaultTabStop w:val="708"/><w:characterSpacingControl w:val="doNotCompress"/><w:decimalSymbol w:val=","/><w:listSeparator w:val=";"/></w:settings>"#,
+        format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:updateFields w:val="true"/><w:defaultTabStop w:val="708"/><w:characterSpacingControl w:val="doNotCompress"/><w:decimalSymbol w:val="{decimal}"/><w:listSeparator w:val="{separator}"/></w:settings>"#).as_bytes(),
         opt,
     )?;
-    let title = if data.meta.title.trim().is_empty() { "Messbericht" } else { &data.meta.title };
+    let title = data.meta.title_or_default();
     put(&mut zip, "word/header1.xml", header_xml(title).as_bytes(), opt)?;
     put(&mut zip, "word/footer1.xml", footer_xml(&data.meta.date).as_bytes(), opt)?;
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
@@ -303,5 +312,11 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
 
 pub fn export(data: &ReportData, composed: &Composed, path: &Path) -> Result<()> {
     let bytes = render(data, composed)?;
-    std::fs::write(path, bytes).with_context(|| format!("Word-Datei '{}' konnte nicht geschrieben werden", path.display()))
+    std::fs::write(path, bytes).with_context(|| {
+        tr_fmt!(
+            "Word-Datei '{}' konnte nicht geschrieben werden",
+            "Could not write Word file '{}'",
+            path.display()
+        )
+    })
 }

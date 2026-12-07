@@ -15,32 +15,43 @@ use crate::gui::worker::Output;
 const MOTION: [Quantity; 3] = [Quantity::Acceleration, Quantity::Velocity, Quantity::Displacement];
 
 pub fn params(ui: &mut egui::Ui, app: &mut App) {
-    channel_hint(ui, app, &MOTION, "Schwingungsanalysen");
+    channel_hint(ui, app, &MOTION, tr!("Schwingungsanalysen", "vibration analysis"));
     ui.horizontal_wrapped(|ui| {
         section(ui, "ISO 10816 / 20816");
         combo(
             ui,
             "machine",
-            "Maschinenklasse",
+            tr!("Maschinenklasse", "Machine class"),
             &mut app.state.p.machine_class,
             &norms::MachineClass::ALL,
             norms::MachineClass::name,
         );
-        num(ui, "ab", &mut app.state.p.f_low, 0.1..=1000.0, 0.5, "Hz");
+        num(ui, tr!("ab", "from"), &mut app.state.p.f_low, 0.1..=1000.0, 0.5, "Hz");
         if run_tip(
             ui,
-            "Zustand bewerten",
-            "Effektivwert der Schwinggeschwindigkeit (10/2 Hz … 1 kHz) mit Zonen A–D.\nBeschleunigung (g, m/s²) wird automatisch integriert.",
+            tr!("Zustand bewerten", "Assess condition"),
+            tr!(
+                "Effektivwert der Schwinggeschwindigkeit (10/2 Hz … 1 kHz) mit Zonen A–D.\nBeschleunigung (g, m/s²) wird automatisch integriert.",
+                "RMS vibration velocity (10/2 Hz … 1 kHz) with zones A–D.\nAcceleration (g, m/s²) is integrated automatically."
+            ),
         ) {
             let (c, f) = (app.state.p.machine_class, app.state.p.f_low);
             if let Some(s) = primary(app) {
                 app.analyze("ISO 10816", move || Ok(vec![norms::iso_10816(&s, c, f)?]));
             }
         }
-        if run_tip(ui, "Diagnose", "Kurtosis, Crest-Faktor, K(t)-Kennwert und die stärksten Spektrallinien")
-            && let Some(s) = primary(app)
+        if run_tip(
+            ui,
+            tr!("Diagnose", "Diagnostics"),
+            tr!(
+                "Kurtosis, Crest-Faktor, K(t)-Kennwert und die stärksten Spektrallinien",
+                "Kurtosis, crest factor, K(t) metric and the strongest spectral lines"
+            ),
+        ) && let Some(s) = primary(app)
         {
-            app.analyze("Schwingungsdiagnose", move || Ok(vec![vibration::diagnostics(&s)]));
+            app.analyze(tr!("Schwingungsdiagnose", "Vibration diagnostics"), move || {
+                Ok(vec![vibration::diagnostics(&s)])
+            });
         }
     });
     ui.horizontal_wrapped(|ui| {
@@ -50,34 +61,47 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         if run_tip(
             ui,
             "a → v → s",
-            "Beschleunigung, Geschwindigkeit und Weg im Band (Integration im Frequenzbereich, ohne Drift)",
+            tr!(
+                "Beschleunigung, Geschwindigkeit und Weg im Band (Integration im Frequenzbereich, ohne Drift)",
+                "Acceleration, velocity and displacement in the selected band (drift-free integration in the frequency domain)"
+            ),
         ) {
             let (f1, f2) = (app.state.p.f_low, app.state.p.f_high);
             if let Some(s) = primary(app) {
                 app.analyze("Integration", move || Ok(vec![integration_analysis(&s, f1, f2)?]));
             }
         }
-        if run_tip(ui, "v als Kanal", "Schwinggeschwindigkeit in mm/s als neuen Kanal anlegen") {
+        if run_tip(
+            ui,
+            tr!("v als Kanal", "Save velocity as channel"),
+            tr!(
+                "Schwinggeschwindigkeit in mm/s als neuen Kanal anlegen",
+                "Create a new channel for vibration velocity in mm/s"
+            ),
+        ) {
             velocity_channel(app);
         }
     });
     ui.horizontal_wrapped(|ui| {
-        section(ui, "Hüllkurve / Wälzlager");
+        section(ui, tr!("Hüllkurve / Wälzlager", "Envelope / rolling bearings"));
         num(ui, "Band", &mut app.state.p.env_f1, 1.0..=1e6, 50.0, "");
         num(ui, "…", &mut app.state.p.env_f2, 1.0..=1e6, 50.0, "Hz");
-        num(ui, "Wellendrehzahl", &mut app.state.p.shaft_rpm, 0.0..=1e6, 5.0, "1/min");
-        ui.checkbox(&mut app.state.p.use_bearing, "Lagergeometrie");
+        num(ui, tr!("Wellendrehzahl", "Shaft speed"), &mut app.state.p.shaft_rpm, 0.0..=1e6, 5.0, "1/min");
+        ui.checkbox(&mut app.state.p.use_bearing, tr!("Lagergeometrie", "Bearing geometry"));
         if app.state.p.use_bearing {
             let p = &mut app.state.p;
-            num(ui, "Wälzkörper", &mut p.bearing_z, 3.0..=100.0, 1.0, "");
-            num(ui, "Ø Wälzkörper", &mut p.bearing_d, 0.01..=1000.0, 0.01, "mm");
-            num(ui, "Ø Teilkreis", &mut p.bearing_dp, 0.01..=5000.0, 0.01, "mm");
-            num(ui, "Druckwinkel", &mut p.bearing_alpha, 0.0..=60.0, 0.5, "°");
+            num(ui, tr!("Wälzkörper", "Rolling elements"), &mut p.bearing_z, 3.0..=100.0, 1.0, "");
+            num(ui, tr!("Ø Wälzkörper", "Rolling element diameter"), &mut p.bearing_d, 0.01..=1000.0, 0.01, "mm");
+            num(ui, tr!("Ø Teilkreis", "Pitch diameter"), &mut p.bearing_dp, 0.01..=5000.0, 0.01, "mm");
+            num(ui, tr!("Druckwinkel", "Contact angle"), &mut p.bearing_alpha, 0.0..=60.0, 0.5, "°");
         }
         if run_tip(
             ui,
-            "Hüllkurvenspektrum",
-            "Bandpass im Resonanzbereich → Hüllkurve → Spektrum.\nMit Lagergeometrie werden BPFO, BPFI, BSF und FTF markiert und bewertet.",
+            tr!("Hüllkurvenspektrum", "Envelope spectrum"),
+            tr!(
+                "Bandpass im Resonanzbereich → Hüllkurve → Spektrum.\nMit Lagergeometrie werden BPFO, BPFI, BSF und FTF markiert und bewertet.",
+                "Band-pass filter around the resonance, then calculate the envelope and its spectrum.\nBearing geometry lets you identify and assess BPFO, BPFI, BSF and FTF.",
+            ),
         ) {
             let p = &app.state.p;
             let band = (p.env_f1, p.env_f2);
@@ -89,25 +113,28 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
                 contact_angle_deg: p.bearing_alpha,
             });
             if bearing.is_some() && shaft.is_none() {
-                super::log_err(app, anyhow::anyhow!("Für Lagerfrequenzen bitte die Wellendrehzahl angeben"));
+                super::log_err(app, anyhow::anyhow!(tr!("Für Lagerfrequenzen bitte die Wellendrehzahl angeben", "Enter the shaft speed to calculate bearing frequencies")));
             } else if let Some(s) = primary(app) {
-                app.analyze("Hüllkurve", move || Ok(vec![vibration::envelope_spectrum(&s, band, shaft, bearing)?]));
+                app.analyze(tr!("Hüllkurve", "Envelope"), move || Ok(vec![vibration::envelope_spectrum(&s, band, shaft, bearing)?]));
             }
         }
     });
     ui.horizontal_wrapped(|ui| {
-        section(ui, "Ordnungsanalyse");
-        num(ui, "bis Ordnung", &mut app.state.p.order_max, 1.0..=200.0, 0.5, "");
-        ui.checkbox(&mut app.state.p.order_use_tacho, "Drehzahl aus Tacho (Zweitkanal)");
+        section(ui, tr!("Ordnungsanalyse", "Order analysis"));
+        num(ui, tr!("bis Ordnung", "Maximum order"), &mut app.state.p.order_max, 1.0..=200.0, 0.5, "");
+        ui.checkbox(&mut app.state.p.order_use_tacho, tr!("Drehzahl aus Tacho (Zweitkanal)", "Speed from tachometer (secondary channel)"));
         if app.state.p.order_use_tacho {
-            num(ui, "Impulse/U", &mut app.state.p.pulses_per_rev, 0.01..=10_000.0, 1.0, "");
+            num(ui, tr!("Impulse/U", "Pulses/rev"), &mut app.state.p.pulses_per_rev, 0.01..=10_000.0, 1.0, "");
         } else {
-            ui.weak(format!("konstant {} 1/min", crate::report::fmt_num(app.state.p.shaft_rpm)));
+            ui.weak(tr_fmt!("konstant {} 1/min", "constant {} rpm", crate::report::fmt_num(app.state.p.shaft_rpm)));
         }
         if run_tip(
             ui,
-            "Ordnungsspektrum",
-            "Amplituden über Vielfachen der Drehfrequenz.\nMit Tacho: winkelsynchrones Resampling – auch bei Hochlauf/Auslauf scharf.",
+            tr!("Ordnungsspektrum", "Order spectrum"),
+            tr!(
+                "Amplituden über Vielfachen der Drehfrequenz.\nMit Tacho: winkelsynchrones Resampling – auch bei Hochlauf/Auslauf scharf.",
+                "Amplitude versus multiples of the rotational frequency.\nWith a tachometer, angle-synchronous resampling keeps orders distinct during startup and rundown.",
+            ),
         ) {
             order_action(app);
         }
@@ -117,16 +144,26 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         combo(
             ui,
             "weighting",
-            "Bewertung",
+            tr!("Bewertung", "Weighting"),
             &mut app.state.p.weighting,
             &norms::Weighting::ALL,
             norms::Weighting::name,
         );
-        num(ui, "Exposition", &mut app.state.p.exposure_h, 0.01..=24.0, 0.25, "h/Tag");
+        num(
+            ui,
+            tr!("Exposition", "Exposure"),
+            &mut app.state.p.exposure_h,
+            0.01..=24.0,
+            0.25,
+            tr!("h/Tag", "h/day"),
+        );
         if run_tip(
             ui,
-            "Ganzkörperschwingung",
-            "Frequenzbewertete Beschleunigung a_w, VDV, MTVV, Tagesexposition A(8) und Komfortstufe",
+            tr!("Ganzkörperschwingung", "Whole-body vibration"),
+            tr!(
+                "Frequenzbewertete Beschleunigung a_w, VDV, MTVV, Tagesexposition A(8) und Komfortstufe",
+                "Frequency-weighted acceleration a_w, VDV, MTVV, daily exposure A(8) and comfort level"
+            ),
         ) {
             let (w, h) = (app.state.p.weighting, app.state.p.exposure_h);
             if let Some(s) = primary(app) {
@@ -135,11 +172,14 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         }
         ui.separator();
         section(ui, "DIN EN 60068");
-        num(ui, "Grenzwert", &mut app.state.p.din_limit_g, 0.0..=10_000.0, 0.5, "g");
+        num(ui, tr!("Grenzwert", "Limit"), &mut app.state.p.din_limit_g, 0.0..=10_000.0, 0.5, "g");
         if run_tip(
             ui,
-            "Schock/Vibration prüfen",
-            "Spitzenwerte, Effektivwert und Überschreitungen gegenüber dem Prüfgrenzwert",
+            tr!("Schock/Vibration prüfen", "Check shock and vibration"),
+            tr!(
+                "Spitzenwerte, Effektivwert und Überschreitungen gegenüber dem Prüfgrenzwert",
+                "Peak and RMS values, plus instances where the test limit was exceeded"
+            ),
         ) {
             let l = app.state.p.din_limit_g;
             if let Some(s) = primary(app) {
@@ -155,13 +195,14 @@ fn velocity_channel(app: &mut App) {
     };
     let (f1, f2) = (app.state.p.f_low, app.state.p.f_high);
     let Some(s) = primary(app) else { return };
-    app.spawn(format!("Geschwindigkeit aus {}", s.name), move || {
+    app.spawn(tr_fmt!("Geschwindigkeit aus {}", "Velocity from {}", s.name), move || {
         let v = norms::velocity_mm_s(&s, f1, f2)?;
         let channel = Channel {
             name: format!("{} v", s.name),
             unit: "mm/s".into(),
-            comment: format!(
+            comment: tr_fmt!(
                 "berechnet: Schwinggeschwindigkeit aus „{}“, Band {}–{} Hz",
+                "calculated: vibration velocity from “{}”, band {}–{} Hz",
                 s.name,
                 crate::report::fmt_num(f1),
                 crate::report::fmt_num(f2)
@@ -185,7 +226,7 @@ fn order_action(app: &mut App) {
     if app.state.p.order_use_tacho {
         let ppr = app.state.p.pulses_per_rev;
         let Some((sig, tacho)) = aligned_pair(app) else { return };
-        app.analyze("Ordnungsanalyse", move || {
+        app.analyze(tr!("Ordnungsanalyse", "Order analysis"), move || {
             Ok(vec![vibration::order_analysis(
                 &sig,
                 SpeedSource::Tacho {
@@ -199,11 +240,17 @@ fn order_action(app: &mut App) {
     } else {
         let rpm = app.state.p.shaft_rpm;
         if rpm <= 0.0 {
-            super::log_err(app, anyhow::anyhow!("Bitte eine Wellendrehzahl > 0 angeben oder den Tachokanal verwenden"));
+            super::log_err(
+                app,
+                anyhow::anyhow!(tr!(
+                    "Bitte eine Wellendrehzahl > 0 angeben oder den Tachokanal verwenden",
+                    "Enter a shaft speed above zero or use the tachometer channel"
+                )),
+            );
             return;
         }
         if let Some(s) = primary(app) {
-            app.analyze("Ordnungsanalyse", move || {
+            app.analyze(tr!("Ordnungsanalyse", "Order analysis"), move || {
                 Ok(vec![vibration::order_analysis(&s, SpeedSource::Constant(rpm), max_order)?])
             });
         }

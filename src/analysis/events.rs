@@ -100,20 +100,32 @@ pub fn threshold_events(sig: &Signal, level: f64, above: bool, min_duration_s: f
         }
     }
     let u = sig.unit.as_str();
-    let dir = if above { "über" } else { "unter" };
-    let mut out = AnalysisOutput::new("Ereignisse", format!("Schwellwert-Ereignisse ({dir} {} {u})", fmt_num(level)), sig.label());
+    let dir = if above { tr!("über", "above") } else { tr!("unter", "below") };
+    let mut out = AnalysisOutput::new(
+        tr!("Ereignisse", "Events"),
+        tr_fmt!("Schwellwert-Ereignisse ({dir} {} {u})", "Threshold events ({dir} {} {u})", fmt_num(level)),
+        sig.label(),
+    );
     let total: f64 = events.iter().map(|e| e.end - e.start).sum();
     out.tables.push(Table::key_values(
-        "Übersicht",
+        tr!("Übersicht", "Overview"),
         vec![
-            ("Grenzwert", level.into(), u),
-            ("Richtung", Value::Text(format!("Werte {dir} dem Grenzwert")), ""),
-            ("Mindestdauer", min_duration_s.into(), "s"),
-            ("Anzahl Ereignisse", events.len().into(), ""),
-            ("Gesamtdauer", total.into(), "s"),
-            ("Zeitanteil", (100.0 * total / sig.duration().max(f64::MIN_POSITIVE)).into(), "%"),
+            (tr!("Grenzwert", "Threshold"), level.into(), u),
             (
-                "Extremwert",
+                tr!("Richtung", "Direction"),
+                Value::Text(tr_fmt!("Werte {dir} dem Grenzwert", "Values {dir} the threshold")),
+                "",
+            ),
+            (tr!("Mindestdauer", "Minimum duration"), min_duration_s.into(), "s"),
+            (tr!("Anzahl Ereignisse", "Number of events"), events.len().into(), ""),
+            (tr!("Gesamtdauer", "Total duration"), total.into(), "s"),
+            (
+                tr!("Zeitanteil", "Time share"),
+                (100.0 * total / sig.duration().max(f64::MIN_POSITIVE)).into(),
+                "%",
+            ),
+            (
+                tr!("Extremwert", "Extreme value"),
                 events
                     .iter()
                     .map(|e| e.peak)
@@ -124,14 +136,14 @@ pub fn threshold_events(sig: &Signal, level: f64, above: bool, min_duration_s: f
         ],
     ));
     let mut t = Table::new(
-        "Ereignisliste",
+        tr!("Ereignisliste", "Event list"),
         &[
-            "Nr.",
-            "Beginn [s]",
-            "Ende [s]",
-            "Dauer [s]",
-            &format!("Extremwert [{u}]"),
-            "Zeitpunkt Extremwert [s]",
+            tr!("Nr.", "No."),
+            tr!("Beginn [s]", "Start [s]"),
+            tr!("Ende [s]", "End [s]"),
+            tr!("Dauer [s]", "Duration [s]"),
+            &tr_fmt!("Extremwert [{u}]", "Extreme value [{u}]"),
+            tr!("Zeitpunkt Extremwert [s]", "Time of extreme [s]"),
         ],
     );
     for (k, e) in events.iter().enumerate() {
@@ -145,26 +157,27 @@ pub fn threshold_events(sig: &Signal, level: f64, above: bool, min_duration_s: f
         ]);
     }
     out.tables.push(t);
-    out.summary.push(format!(
+    out.summary.push(tr_fmt!(
         "{} Ereignisse {dir} {} {u}, zusammen {} s.",
+        "{} events {dir} {} {u}, totaling {} s.",
         events.len(),
         fmt_num(level),
         fmt_num(total)
     ));
     let marks = Series::line(
-        "Extremwerte",
+        tr!("Extremwerte", "Extreme values"),
         events.iter().map(|e| e.peak_time).collect(),
         events.iter().map(|e| e.peak).collect(),
     )
     .with_style(SeriesStyle::Points);
     out.plots.push(
         PlotSpec::xy(
-            format!("Schwellwert-Ereignisse – {}", sig.name),
-            "Zeit [s]",
+            tr_fmt!("Schwellwert-Ereignisse – {}", "Threshold events – {}", sig.name),
+            tr!("Zeit [s]", "Time [s]"),
             sig.y_label(),
             vec![time_series_plot(sig, 4000), marks],
         )
-        .with_hlines(vec![(level, "Grenzwert".into())]),
+        .with_hlines(vec![(level, tr!("Grenzwert", "Threshold").into())]),
     );
     out
 }
@@ -180,28 +193,36 @@ pub fn zero_crossings(sig: &Signal) -> AnalysisOutput {
     let up = crossings(x, m, 0.05 * r, true);
     let down = crossings(x, m, 0.05 * r, false);
     let periods: Vec<f64> = up.windows(2).map(|w| (w[1] - w[0]) / sig.fs).collect();
-    let mut out = AnalysisOutput::new("Ereignisse", "Nulldurchgänge (um den Mittelwert)", sig.label());
+    let mut out = AnalysisOutput::new(
+        tr!("Ereignisse", "Events"),
+        tr!("Nulldurchgänge (um den Mittelwert)", "Zero crossings (relative to the mean)"),
+        sig.label(),
+    );
     let f = if periods.is_empty() { f64::NAN } else { 1.0 / dsp::mean(&periods) };
     let (pmin, pmax) = if periods.is_empty() { (f64::NAN, f64::NAN) } else { dsp::min_max(&periods) };
     out.tables.push(Table::key_values(
-        "Nulldurchgänge",
+        tr!("Nulldurchgänge", "Zero crossings"),
         vec![
-            ("Bezugsniveau (Mittelwert)", m.into(), &sig.unit),
-            ("Steigende Durchgänge", up.len().into(), ""),
-            ("Fallende Durchgänge", down.len().into(), ""),
-            ("Durchgangsrate gesamt", ((up.len() + down.len()) as f64 / sig.duration()).into(), "1/s"),
-            ("Mittlere Frequenz", f.into(), "Hz"),
-            ("Kürzeste Periode", pmin.into(), "s"),
-            ("Längste Periode", pmax.into(), "s"),
+            (tr!("Bezugsniveau (Mittelwert)", "Reference level (mean)"), m.into(), &sig.unit),
+            (tr!("Steigende Durchgänge", "Rising crossings"), up.len().into(), ""),
+            (tr!("Fallende Durchgänge", "Falling crossings"), down.len().into(), ""),
+            (
+                tr!("Durchgangsrate gesamt", "Overall crossing rate"),
+                ((up.len() + down.len()) as f64 / sig.duration()).into(),
+                "1/s",
+            ),
+            (tr!("Mittlere Frequenz", "Mean frequency"), f.into(), "Hz"),
+            (tr!("Kürzeste Periode", "Shortest period"), pmin.into(), "s"),
+            (tr!("Längste Periode", "Longest period"), pmax.into(), "s"),
         ],
     ));
     if periods.len() >= 2 {
         let t: Vec<f64> = up[1..].iter().map(|i| sig.t0 + i / sig.fs).collect();
         let fr: Vec<f64> = periods.iter().map(|p| 1.0 / p).collect();
         out.plots.push(PlotSpec::xy(
-            format!("Momentanfrequenz – {}", sig.name),
-            "Zeit [s]",
-            "Frequenz [Hz]",
+            tr_fmt!("Momentanfrequenz – {}", "Instantaneous frequency – {}", sig.name),
+            tr!("Zeit [s]", "Time [s]"),
+            tr!("Frequenz [Hz]", "Frequency [Hz]"),
             vec![Series::line("f(t)", t, fr)],
         ));
     }
@@ -210,46 +231,69 @@ pub fn zero_crossings(sig: &Signal) -> AnalysisOutput {
 
 /// Drehzahl aus einem Tacho-/Impulskanal.
 pub fn tacho_speed(sig: &Signal, pulses_per_rev: f64, level: Option<f64>) -> Result<(Vec<f64>, Vec<f64>, AnalysisOutput)> {
-    ensure!(pulses_per_rev > 0.0, "Impulse pro Umdrehung müssen > 0 sein");
+    ensure!(
+        pulses_per_rev > 0.0,
+        tr!("Impulse pro Umdrehung müssen > 0 sein", "Pulses per revolution must be > 0")
+    );
     let (lo, hi) = dsp::min_max(&sig.values);
-    ensure!(hi > lo, "Tachokanal '{}' ist konstant", sig.name);
+    ensure!(
+        hi > lo,
+        tr_fmt!("Tachokanal '{}' ist konstant", "Tachometer channel '{}' is constant", sig.name)
+    );
     let level = level.unwrap_or((lo + hi) / 2.0);
     let edges = rising_edges(&sig.values, level, 0.1 * (hi - lo));
     if edges.len() < 3 {
-        bail!("Im Kanal '{}' wurden nur {} Impulse gefunden – Schwelle prüfen", sig.name, edges.len());
+        bail!(tr_fmt!(
+            "Im Kanal '{}' wurden nur {} Impulse gefunden – Schwelle prüfen",
+            "Channel '{}' contains only {} detected pulses – check the threshold",
+            sig.name,
+            edges.len()
+        ));
     }
     let t: Vec<f64> = edges.windows(2).map(|w| sig.t0 + (w[0] + w[1]) / 2.0 / sig.fs).collect();
     let rpm: Vec<f64> = edges.windows(2).map(|w| 60.0 * sig.fs / ((w[1] - w[0]) * pulses_per_rev)).collect();
     let (rmin, rmax) = dsp::min_max(&rpm);
-    let mut out = AnalysisOutput::new("Ereignisse", "Drehzahl aus Tachopulsen", sig.label());
+    let mut out = AnalysisOutput::new(
+        tr!("Ereignisse", "Events"),
+        tr!("Drehzahl aus Tachopulsen", "Rotational speed from tachometer pulses"),
+        sig.label(),
+    );
     out.tables.push(Table::key_values(
-        "Drehzahl",
+        tr!("Drehzahl", "Rotational speed"),
         vec![
-            ("Impulse pro Umdrehung", pulses_per_rev.into(), ""),
-            ("Schaltschwelle", level.into(), &sig.unit),
-            ("Erkannte Impulse", edges.len().into(), ""),
-            ("Umdrehungen gesamt", ((edges.len() - 1) as f64 / pulses_per_rev).into(), ""),
-            ("Mittlere Drehzahl", dsp::mean(&rpm).into(), "1/min"),
-            ("Minimale Drehzahl", rmin.into(), "1/min"),
-            ("Maximale Drehzahl", rmax.into(), "1/min"),
-            ("Mittlere Drehfrequenz", (dsp::mean(&rpm) / 60.0).into(), "Hz"),
+            (tr!("Impulse pro Umdrehung", "Pulses per revolution"), pulses_per_rev.into(), ""),
+            (tr!("Schaltschwelle", "Trigger threshold"), level.into(), &sig.unit),
+            (tr!("Erkannte Impulse", "Detected pulses"), edges.len().into(), ""),
+            (
+                tr!("Umdrehungen gesamt", "Total revolutions"),
+                ((edges.len() - 1) as f64 / pulses_per_rev).into(),
+                "",
+            ),
+            (tr!("Mittlere Drehzahl", "Mean rotational speed"), dsp::mean(&rpm).into(), "1/min"),
+            (tr!("Minimale Drehzahl", "Minimum rotational speed"), rmin.into(), "1/min"),
+            (tr!("Maximale Drehzahl", "Maximum rotational speed"), rmax.into(), "1/min"),
+            (tr!("Mittlere Drehfrequenz", "Mean rotational frequency"), (dsp::mean(&rpm) / 60.0).into(), "Hz"),
         ],
     ));
-    out.summary.push(format!(
+    out.summary.push(tr_fmt!(
         "Drehzahl {} … {} 1/min (Mittel {} 1/min).",
+        "Rotational speed {}–{} rpm (mean {} rpm).",
         fmt_num(rmin),
         fmt_num(rmax),
         fmt_num(dsp::mean(&rpm))
     ));
     out.plots.push(PlotSpec::xy(
-        format!("Drehzahlverlauf – {}", sig.name),
-        "Zeit [s]",
-        "Drehzahl [1/min]",
+        tr_fmt!("Drehzahlverlauf – {}", "Rotational speed over time – {}", sig.name),
+        tr!("Zeit [s]", "Time [s]"),
+        tr!("Drehzahl [1/min]", "Rotational speed [rpm]"),
         vec![Series::line("n(t)", t.clone(), rpm.clone())],
     ));
     out.data.push(DataBlock {
-        name: "Drehzahl".into(),
-        columns: vec![("Zeit [s]".into(), t.clone()), ("Drehzahl [1/min]".into(), rpm.clone())],
+        name: tr!("Drehzahl", "Rotational speed").into(),
+        columns: vec![
+            (tr!("Zeit [s]", "Time [s]").into(), t.clone()),
+            (tr!("Drehzahl [1/min]", "Rotational speed [rpm]").into(), rpm.clone()),
+        ],
         chart: true,
         log_y: false,
     });
@@ -277,13 +321,19 @@ pub struct StepMetrics {
 pub fn step_metrics(sig: &Signal, band_percent: f64, final_override: Option<f64>) -> Result<StepMetrics> {
     let x = &sig.values;
     let n = x.len();
-    ensure!(n >= 20, "Zu wenige Werte für eine Sprungantwort");
+    ensure!(
+        n >= 20,
+        tr!("Zu wenige Werte für eine Sprungantwort", "Too few samples for step-response analysis")
+    );
     let initial = dsp::mean(&x[..(n / 20).max(1)]);
     let final_value = final_override.unwrap_or_else(|| dsp::mean(&x[n - (n / 10).max(1)..]));
     let h = final_value - initial;
     ensure!(
         h.abs() > 1e-12 * (initial.abs() + final_value.abs() + 1.0),
-        "Kein Sprung erkennbar (Anfangs- = Endwert)"
+        tr!(
+            "Kein Sprung erkennbar (Anfangs- = Endwert)",
+            "No step detected (initial and final values are equal)"
+        )
     );
     // normierte Antwort 0 → 1
     let y: Vec<f64> = x.iter().map(|v| (v - initial) / h).collect();
@@ -293,7 +343,10 @@ pub fn step_metrics(sig: &Signal, band_percent: f64, final_override: Option<f64>
             .map(|i| (i - 1) as f64 + frac(y[i - 1], y[i], lvl))
     };
     let (Some(i10), Some(i50), Some(i90)) = (cross(0.1), cross(0.5), cross(0.9)) else {
-        bail!("Sprungantwort erreicht 10/50/90 % der Sprunghöhe nicht");
+        bail!(tr!(
+            "Sprungantwort erreicht 10/50/90 % der Sprunghöhe nicht",
+            "The step response does not reach the 10/50/90% levels"
+        ));
     };
     let start = i10.floor() as usize;
     let (pk, _) = y[start..]
@@ -326,29 +379,35 @@ pub fn step_metrics(sig: &Signal, band_percent: f64, final_override: Option<f64>
 pub fn step_response(sig: &Signal, band_percent: f64, final_override: Option<f64>) -> Result<AnalysisOutput> {
     let m = step_metrics(sig, band_percent, final_override)?;
     let u = sig.unit.as_str();
-    let mut out = AnalysisOutput::new("Ereignisse", "Sprungantwort", sig.label());
+    let mut out = AnalysisOutput::new(tr!("Ereignisse", "Events"), tr!("Sprungantwort", "Step response"), sig.label());
     out.tables.push(Table::key_values(
-        "Kennwerte der Sprungantwort",
+        tr!("Kennwerte der Sprungantwort", "Step-response metrics"),
         vec![
-            ("Anfangswert", m.initial.into(), u),
-            ("Endwert", m.final_value.into(), u),
-            ("Sprunghöhe", (m.final_value - m.initial).into(), u),
-            ("Zeitpunkt 10 %", m.t10.into(), "s"),
-            ("Totzeit bis 50 % (ab 10 %)", (m.t50 - m.t10).into(), "s"),
-            ("Anstiegszeit 10–90 %", m.rise_time.into(), "s"),
-            ("Überschwingen", m.overshoot_percent.into(), "%"),
-            ("Spitzenwert", m.peak.into(), u),
-            ("Zeitpunkt Spitzenwert", m.peak_time.into(), "s"),
-            ("Toleranzband", Value::Text(format!("± {} %", fmt_num(band_percent))), ""),
-            ("Einschwingzeit (ab 10 %)", m.settling_time.into(), "s"),
+            (tr!("Anfangswert", "Initial value"), m.initial.into(), u),
+            (tr!("Endwert", "Final value"), m.final_value.into(), u),
+            (tr!("Sprunghöhe", "Step amplitude"), (m.final_value - m.initial).into(), u),
+            (tr!("Zeitpunkt 10 %", "Time at 10%"), m.t10.into(), "s"),
+            (tr!("Totzeit bis 50 % (ab 10 %)", "Delay to 50% (from 10%)"), (m.t50 - m.t10).into(), "s"),
+            (tr!("Anstiegszeit 10–90 %", "10–90% rise time"), m.rise_time.into(), "s"),
+            (tr!("Überschwingen", "Overshoot"), m.overshoot_percent.into(), "%"),
+            (tr!("Spitzenwert", "Peak value"), m.peak.into(), u),
+            (tr!("Zeitpunkt Spitzenwert", "Time of peak"), m.peak_time.into(), "s"),
+            (tr!("Toleranzband", "Tolerance band"), Value::Text(format!("± {} %", fmt_num(band_percent))), ""),
+            (tr!("Einschwingzeit (ab 10 %)", "Settling time (from 10%)"), m.settling_time.into(), "s"),
         ],
     ));
     if m.settling_time.is_nan() {
-        out.summary
-            .push("Das Signal bleibt bis zum Messende nicht im Toleranzband – Einschwingzeit nicht bestimmbar.".into());
+        out.summary.push(
+            tr!(
+                "Das Signal bleibt bis zum Messende nicht im Toleranzband – Einschwingzeit nicht bestimmbar.",
+                "The signal does not stay within the tolerance band through the end of the record, so the settling time cannot be determined."
+            )
+            .into(),
+        );
     }
-    out.summary.push(format!(
+    out.summary.push(tr_fmt!(
         "Anstiegszeit {} s, Überschwingen {} %, Einschwingzeit {} s.",
+        "Rise time {} s, overshoot {}%, settling time {} s.",
         fmt_num(m.rise_time),
         fmt_num(m.overshoot_percent),
         fmt_num(m.settling_time)
@@ -357,13 +416,13 @@ pub fn step_response(sig: &Signal, band_percent: f64, final_override: Option<f64
     let b = band_percent / 100.0 * h.abs();
     out.plots.push(
         PlotSpec::xy(
-            format!("Sprungantwort – {}", sig.name),
-            "Zeit [s]",
+            tr_fmt!("Sprungantwort – {}", "Step response – {}", sig.name),
+            tr!("Zeit [s]", "Time [s]"),
             sig.y_label(),
             vec![time_series_plot(sig, 4000)],
         )
         .with_hlines(vec![
-            (m.final_value, "Endwert".into()),
+            (m.final_value, tr!("Endwert", "Final value").into()),
             (m.final_value + b, String::new()),
             (m.final_value - b, String::new()),
             (m.initial + 0.1 * h, "10 %".into()),

@@ -24,19 +24,19 @@ pub enum Quantity {
 impl Quantity {
     pub fn name(self) -> &'static str {
         match self {
-            Quantity::Acceleration => "Beschleunigung",
-            Quantity::Velocity => "Geschwindigkeit",
-            Quantity::Displacement => "Weg",
-            Quantity::Voltage => "Spannung",
-            Quantity::Current => "Strom",
-            Quantity::Power => "Leistung",
-            Quantity::Temperature => "Temperatur",
-            Quantity::Force => "Kraft",
-            Quantity::Pressure => "Druck",
-            Quantity::Strain => "Dehnung",
-            Quantity::RotationalSpeed => "Drehzahl",
-            Quantity::Frequency => "Frequenz",
-            Quantity::Unknown => "unbekannt",
+            Quantity::Acceleration => tr!("Beschleunigung", "Acceleration"),
+            Quantity::Velocity => tr!("Geschwindigkeit", "Velocity"),
+            Quantity::Displacement => tr!("Weg", "Displacement"),
+            Quantity::Voltage => tr!("Spannung", "Voltage"),
+            Quantity::Current => tr!("Strom", "Current"),
+            Quantity::Power => tr!("Leistung", "Power"),
+            Quantity::Temperature => tr!("Temperatur", "Temperature"),
+            Quantity::Force => tr!("Kraft", "Force"),
+            Quantity::Pressure => tr!("Druck", "Pressure"),
+            Quantity::Strain => tr!("Dehnung", "Strain"),
+            Quantity::RotationalSpeed => tr!("Drehzahl", "Rotational speed"),
+            Quantity::Frequency => tr!("Frequenz", "Frequency"),
+            Quantity::Unknown => tr!("unbekannt", "unknown"),
         }
     }
 }

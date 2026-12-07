@@ -119,7 +119,11 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
     let n_bins = n_bins.clamp(4, 200);
     let total: f64 = cycles.iter().map(|c| c.count).sum();
     let max_range = cycles.iter().map(|c| c.range).fold(0.0, f64::max);
-    let mut out = AnalysisOutput::new("Betriebsfestigkeit", "Rainflow-Zählung (ASTM E1049)", sig.label());
+    let mut out = AnalysisOutput::new(
+        tr!("Betriebsfestigkeit", "Fatigue"),
+        tr!("Rainflow-Zählung (ASTM E1049)", "Rainflow counting (ASTM E1049)"),
+        sig.label(),
+    );
 
     // Kollektiv: Schwingbreiten-Klassen
     let width = if max_range > 0.0 { max_range / n_bins as f64 } else { 1.0 };
@@ -138,11 +142,15 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
     }
 
     let mut rows = vec![
-        ("Umkehrpunkte", turning_points(&sig.values).len().into(), ""),
-        ("Schwingspiele gesamt", total.into(), ""),
-        ("davon Halbzyklen", cycles.iter().filter(|c| c.count == 0.5).count().into(), ""),
-        ("Größte Schwingbreite", max_range.into(), u),
-        ("Klassenbreite", width.into(), u),
+        (tr!("Umkehrpunkte", "Reversals"), turning_points(&sig.values).len().into(), ""),
+        (tr!("Schwingspiele gesamt", "Total cycles"), total.into(), ""),
+        (
+            tr!("davon Halbzyklen", "Of which half cycles"),
+            cycles.iter().filter(|c| c.count == 0.5).count().into(),
+            "",
+        ),
+        (tr!("Größte Schwingbreite", "Largest cycle range"), max_range.into(), u),
+        (tr!("Klassenbreite", "Bin width"), width.into(), u),
     ];
     if let Some(sn) = sn {
         let d = damage(&cycles, &sn);
@@ -152,26 +160,35 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
         } else {
             0.0
         };
-        rows.push(("Wöhlerlinie Neigung k", k.into(), ""));
-        rows.push(("Bezugspunkt S_ref", sn.s_ref.into(), u));
-        rows.push(("Bezugspunkt N_ref", sn.n_ref.into(), ""));
-        rows.push(("Schadenssumme D (Miner)", d.into(), ""));
-        rows.push(("Ertragbare Wiederholungen 1/D", (if d > 0.0 { 1.0 / d } else { f64::INFINITY }).into(), ""));
-        rows.push(("Schadensäquivalente Schwingbreite", s_eq.into(), u));
+        rows.push((tr!("Wöhlerlinie Neigung k", "S–N curve slope k"), k.into(), ""));
+        rows.push((tr!("Bezugspunkt S_ref", "Reference amplitude S_ref"), sn.s_ref.into(), u));
+        rows.push((tr!("Bezugspunkt N_ref", "Reference cycle count N_ref"), sn.n_ref.into(), ""));
+        rows.push((tr!("Schadenssumme D (Miner)", "Cumulative damage D (Miner)"), d.into(), ""));
+        rows.push((
+            tr!("Ertragbare Wiederholungen 1/D", "Allowable repetitions 1/D"),
+            (if d > 0.0 { 1.0 / d } else { f64::INFINITY }).into(),
+            "",
+        ));
+        rows.push((tr!("Schadensäquivalente Schwingbreite", "Damage-equivalent range"), s_eq.into(), u));
         let hours = sig.duration() / 3600.0;
         if d > 0.0 && hours > 0.0 {
-            rows.push(("Rechnerische Lebensdauer", (hours / d).into(), "h"));
+            rows.push((tr!("Rechnerische Lebensdauer", "Estimated fatigue life"), (hours / d).into(), "h"));
         }
-        out.summary.push(format!(
+        out.summary.push(tr_fmt!(
             "Schadenssumme D = {} – der Messabschnitt kann rechnerisch {}-mal wiederholt werden.",
+            "Cumulative damage D = {} – the recorded load segment can be repeated an estimated {} times.",
             fmt_num(d),
             fmt_num(if d > 0.0 { 1.0 / d } else { f64::INFINITY })
         ));
     }
-    out.tables.push(Table::key_values("Rainflow-Kennwerte", rows));
+    out.tables.push(Table::key_values(tr!("Rainflow-Kennwerte", "Rainflow metrics"), rows));
     let mut t = Table::new(
-        "Kollektiv (Schwingbreiten-Klassen)",
-        &[&format!("Klassenmitte [{u}]"), "Schwingspiele", "Summenhäufigkeit"],
+        tr!("Kollektiv (Schwingbreiten-Klassen)", "Load spectrum (cycle range bins)"),
+        &[
+            &tr_fmt!("Klassenmitte [{u}]", "Bin center [{u}]"),
+            tr!("Schwingspiele", "Cycles"),
+            tr!("Summenhäufigkeit", "Cumulative count"),
+        ],
     );
     for k in 0..n_bins {
         if counts[k] > 0.0 {
@@ -179,23 +196,30 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
         }
     }
     out.tables.push(t);
-    out.summary
-        .insert(0, format!("{} Schwingspiele, größte Schwingbreite {} {u}.", fmt_num(total), fmt_num(max_range)));
+    out.summary.insert(
+        0,
+        tr_fmt!(
+            "{} Schwingspiele, größte Schwingbreite {} {u}.",
+            "{} cycles, largest range {} {u}.",
+            fmt_num(total),
+            fmt_num(max_range)
+        ),
+    );
 
     out.plots.push(PlotSpec::xy(
-        format!("Schwingbreiten-Histogramm – {}", sig.name),
-        format!("Schwingbreite [{u}]"),
-        "Schwingspiele",
-        vec![Series::line("Schwingspiele", centers.clone(), counts.clone()).with_style(SeriesStyle::Bars)],
+        tr_fmt!("Schwingbreiten-Histogramm – {}", "Cycle range histogram – {}", sig.name),
+        tr_fmt!("Schwingbreite [{u}]", "Cycle range [{u}]"),
+        tr!("Schwingspiele", "Cycles"),
+        vec![Series::line(tr!("Schwingspiele", "Cycles"), centers.clone(), counts.clone()).with_style(SeriesStyle::Bars)],
     ));
     // Lastkollektiv: Schwingbreite über Summenhäufigkeit (log)
     let (cx, cy): (Vec<f64>, Vec<f64>) = cum.iter().zip(&centers).filter(|(c, _)| **c > 0.0).map(|(c, s)| (*c, *s)).unzip();
     out.plots.push(
         PlotSpec::xy(
-            format!("Lastkollektiv – {}", sig.name),
-            "Summenhäufigkeit",
-            format!("Schwingbreite [{u}]"),
-            vec![Series::line("Kollektiv", cx, cy)],
+            tr_fmt!("Lastkollektiv – {}", "Load spectrum – {}", sig.name),
+            tr!("Summenhäufigkeit", "Cumulative count"),
+            tr_fmt!("Schwingbreite [{u}]", "Cycle range [{u}]"),
+            vec![Series::line(tr!("Kollektiv", "Load spectrum"), cx, cy)],
         )
         .log_x(),
     );
@@ -214,10 +238,10 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
             z[i.0][i.1] += c.count;
         }
         out.plots.push(PlotSpec::Heatmap {
-            title: format!("Rainflow-Matrix – {}", sig.name),
-            x_label: format!("Mittelwert [{u}]"),
-            y_label: format!("Schwingbreite [{u}]"),
-            z_label: "Schwingspiele".into(),
+            title: tr_fmt!("Rainflow-Matrix – {}", "Rainflow matrix – {}", sig.name),
+            x_label: tr_fmt!("Mittelwert [{u}]", "Mean [{u}]"),
+            y_label: tr_fmt!("Schwingbreite [{u}]", "Cycle range [{u}]"),
+            z_label: tr!("Schwingspiele", "Cycles").into(),
             x: (0..nb).map(|k| mmin + (k as f64 + 0.5) * mw).collect(),
             y: (0..nb).map(|k| (k as f64 + 0.5) * rw).collect(),
             z,
@@ -225,11 +249,11 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
         });
     }
     out.data.push(DataBlock {
-        name: "Rainflow-Kollektiv".into(),
+        name: tr!("Rainflow-Kollektiv", "Rainflow load spectrum").into(),
         columns: vec![
-            (format!("Schwingbreite [{u}]"), centers),
-            ("Schwingspiele".into(), counts),
-            ("Summenhäufigkeit".into(), cum),
+            (tr_fmt!("Schwingbreite [{u}]", "Cycle range [{u}]"), centers),
+            (tr!("Schwingspiele", "Cycles").into(), counts),
+            (tr!("Summenhäufigkeit", "Cumulative count").into(), cum),
         ],
         chart: true,
         log_y: false,

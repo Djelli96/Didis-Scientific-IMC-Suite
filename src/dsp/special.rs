@@ -163,7 +163,7 @@ pub fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> anyhow::Result<Vec<f64>> 
     let n = b.len();
     for col in 0..n {
         let piv = (col..n).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs())).unwrap();
-        anyhow::ensure!(a[piv][col].abs() > 1e-300, "Gleichungssystem singulär");
+        anyhow::ensure!(a[piv][col].abs() > 1e-300, tr!("Gleichungssystem singulär", "System of equations is singular"));
         a.swap(col, piv);
         b.swap(col, piv);
         for r in col + 1..n {

@@ -12,13 +12,24 @@ use crate::report::{Table, Value, document::section_title};
 pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
     if state.results.is_empty() {
         ui.add_space(20.0);
-        ui.weak("Noch keine Ergebnisse. Kanal links wählen, Parameter einstellen und auf „Berechnen“ klicken.");
+        ui.weak(tr!(
+            "Noch keine Ergebnisse. Kanal links wählen, Parameter einstellen und auf „Berechnen“ klicken.",
+            "No results yet. Select a channel on the left, adjust the settings, and run an analysis."
+        ));
         return;
     }
     let generation = state.result_generation;
     let mut add: Vec<usize> = Vec::new();
     let mut add_all = false;
-    if state.results.len() > 1 && ui.button(format!("➕ Alle {} Ergebnisse in den Bericht", state.results.len())).clicked() {
+    if state.results.len() > 1
+        && ui
+            .button(tr_fmt!(
+                "➕ Alle {} Ergebnisse in den Bericht",
+                "➕ Add all {} results to the report",
+                state.results.len()
+            ))
+            .clicked()
+    {
         add_all = true;
     }
     for (k, r) in state.results.iter().enumerate() {
@@ -29,8 +40,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
                 ui.label(RichText::new(section_title(r)).heading().strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if in_report {
-                        ui.label(RichText::new("✔ im Bericht").color(egui::Color32::from_rgb(40, 140, 60)));
-                    } else if ui.button("➕ In Bericht übernehmen").clicked() {
+                        ui.label(RichText::new(tr!("✔ im Bericht", "✔ in report")).color(egui::Color32::from_rgb(40, 140, 60)));
+                    } else if ui.button(tr!("➕ In Bericht übernehmen", "➕ Add to report")).clicked() {
                         add.push(k);
                     }
                 });
@@ -40,8 +51,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
                 ui.label(format!("• {s}"));
             }
             for (i, t) in r.tables.iter().enumerate() {
-                let title = if t.title.is_empty() { format!("Tabelle {}", i + 1) } else { t.title.clone() };
-                egui::CollapsingHeader::new(RichText::new(format!("{title} ({} Zeilen)", t.rows.len())).strong())
+                let title = if t.title.is_empty() {
+                    tr_fmt!("Tabelle {}", "Table {}", i + 1)
+                } else {
+                    t.title.clone()
+                };
+                egui::CollapsingHeader::new(RichText::new(tr_fmt!("{title} ({} Zeilen)", "{title} ({} rows)", t.rows.len())).strong())
                     .id_salt(format!("g{generation}-r{k}-t{i}"))
                     .default_open(!state.compact_results && (i == 0 || t.rows.len() <= 12))
                     .show(ui, |ui| table_grid(ui, t, &format!("g{generation}-r{k}-grid{i}")));
@@ -60,7 +75,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
     }
     for k in add {
         let r = state.results[k].clone();
-        state.log(LogLevel::Info, format!("In Bericht übernommen: {}", section_title(&r)));
+        state.log(LogLevel::Info, tr_fmt!("In Bericht übernommen: {}", "Added to report: {}", section_title(&r)));
         state.report.push(r);
     }
 }
@@ -68,7 +83,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
 pub fn table_grid(ui: &mut egui::Ui, t: &Table, id: &str) {
     const MAX: usize = 400;
     ui.horizontal(|ui| {
-        if ui.small_button("📋 Kopieren (für Excel)").clicked() {
+        if ui.small_button(tr!("📋 Kopieren (für Excel)", "📋 Copy (for Excel)")).clicked() {
             ui.ctx().copy_text(to_tsv(t));
         }
         if let Some(n) = &t.note {
@@ -100,8 +115,9 @@ pub fn table_grid(ui: &mut egui::Ui, t: &Table, id: &str) {
                 }
             });
             if t.rows.len() > MAX {
-                ui.weak(format!(
+                ui.weak(tr_fmt!(
                     "… {} weitere Zeilen (vollständig über „Kopieren“ oder im Excel-Export)",
+                    "… {} more rows (copy or export to Excel for all rows)",
                     t.rows.len() - MAX
                 ));
             }

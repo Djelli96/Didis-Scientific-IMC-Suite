@@ -54,37 +54,50 @@ pub fn characteristics(x: &[f64]) -> Characteristics {
 pub fn time_domain(sig: &Signal) -> AnalysisOutput {
     let c = characteristics(&sig.values);
     let u = sig.unit.as_str();
-    let mut out = AnalysisOutput::new("Zeitbereich", "Zeitbereichs-Kennwerte", sig.label());
+    let mut out = AnalysisOutput::new(
+        tr!("Zeitbereich", "Time domain"),
+        tr!("Zeitbereichs-Kennwerte", "Time-domain metrics"),
+        sig.label(),
+    );
     out.tables.push(Table::key_values(
-        "Kennwerte",
+        tr!("Kennwerte", "Metrics"),
         vec![
-            ("Dauer", Value::Num(sig.duration()), "s"),
-            ("Abtastrate", Value::Num(sig.fs), "Hz"),
-            ("Mittelwert (DC)", c.mean.into(), u),
-            ("Effektivwert (RMS)", c.rms.into(), u),
-            ("Effektivwert AC (ohne DC)", c.rms_ac.into(), u),
-            ("Spitzenwert |x|max", c.peak.into(), u),
-            ("Spitze-Spitze", c.peak_to_peak.into(), u),
-            ("Scheitelfaktor (Crest)", c.crest.into(), ""),
-            ("Impulsfaktor", c.impulse.into(), ""),
-            ("Formfaktor", c.form.into(), ""),
-            ("Spielraumfaktor (Clearance)", c.clearance.into(), ""),
-            ("Kurtosis (Normalverteilung = 3)", c.kurtosis.into(), ""),
-            ("Anzahl lokaler Maxima", c.peak_count.into(), ""),
+            (tr!("Dauer", "Duration"), Value::Num(sig.duration()), "s"),
+            (tr!("Abtastrate", "Sampling rate"), Value::Num(sig.fs), "Hz"),
+            (tr!("Mittelwert (DC)", "Mean (DC)"), c.mean.into(), u),
+            (tr!("Effektivwert (RMS)", "RMS"), c.rms.into(), u),
+            (tr!("Effektivwert AC (ohne DC)", "AC RMS (excluding DC)"), c.rms_ac.into(), u),
+            (tr!("Spitzenwert |x|max", "Peak value |x|max"), c.peak.into(), u),
+            (tr!("Spitze-Spitze", "Peak to peak"), c.peak_to_peak.into(), u),
+            (tr!("Scheitelfaktor (Crest)", "Crest factor"), c.crest.into(), ""),
+            (tr!("Impulsfaktor", "Impulse factor"), c.impulse.into(), ""),
+            (tr!("Formfaktor", "Form factor"), c.form.into(), ""),
+            (tr!("Spielraumfaktor (Clearance)", "Clearance factor"), c.clearance.into(), ""),
+            (
+                tr!("Kurtosis (Normalverteilung = 3)", "Kurtosis (normal distribution = 3)"),
+                c.kurtosis.into(),
+                "",
+            ),
+            (tr!("Anzahl lokaler Maxima", "Local maximum count"), c.peak_count.into(), ""),
         ],
     ));
     if c.kurtosis > 4.0 {
-        out.summary.push(format!(
+        out.summary.push(tr_fmt!(
             "Kurtosis {} > 4: impulsartige Anteile (z. B. Stöße, Lagerschaden im Frühstadium) wahrscheinlich.",
+            "Kurtosis {} > 4: impulsive components (e.g. impacts or early bearing damage) are likely.",
             fmt_num(c.kurtosis)
         ));
     }
     if c.crest > 6.0 {
-        out.summary.push(format!("Scheitelfaktor {} > 6: ausgeprägte Spitzen.", fmt_num(c.crest)));
+        out.summary.push(tr_fmt!(
+            "Scheitelfaktor {} > 6: ausgeprägte Spitzen.",
+            "Crest factor {} > 6: pronounced peaks.",
+            fmt_num(c.crest)
+        ));
     }
     out.plots.push(PlotSpec::xy(
-        format!("Zeitsignal – {}", sig.name),
-        "Zeit [s]",
+        tr_fmt!("Zeitsignal – {}", "Time signal – {}", sig.name),
+        tr!("Zeit [s]", "Time [s]"),
         sig.y_label(),
         vec![time_series_plot(sig, 4000)],
     ));
@@ -95,13 +108,14 @@ pub fn time_domain(sig: &Signal) -> AnalysisOutput {
 pub fn peak_analysis(sig: &Signal, opt: &peaks::PeakOptions) -> AnalysisOutput {
     let x = &sig.values;
     let pk = peaks::find_peaks(x, opt);
-    let mut out = AnalysisOutput::new("Zeitbereich", "Peak-Analyse", sig.label());
-    out.summary.push(format!("{} Peaks gefunden.", pk.len()));
+    let mut out = AnalysisOutput::new(tr!("Zeitbereich", "Time domain"), tr!("Peak-Analyse", "Peak analysis"), sig.label());
+    out.summary.push(tr_fmt!("{} Peaks gefunden.", "{} peaks found.", pk.len()));
     if pk.len() > 1 {
         let d: Vec<f64> = pk.windows(2).map(|w| (w[1].index - w[0].index) as f64 / sig.fs).collect();
         let mean_d = dsp::mean(&d);
-        out.summary.push(format!(
+        out.summary.push(tr_fmt!(
             "Mittlerer Peak-Abstand {} s (entspricht {} Hz).",
+            "Mean peak spacing {} s (equivalent to {} Hz).",
             fmt_num(mean_d),
             fmt_num(1.0 / mean_d)
         ));
@@ -109,14 +123,14 @@ pub fn peak_analysis(sig: &Signal, opt: &peaks::PeakOptions) -> AnalysisOutput {
     let mut t = Table::new(
         "Peaks",
         &[
-            "Nr.",
+            tr!("Nr.", "No."),
             "Index",
-            "Zeit [s]",
-            "Höhe",
-            "Prominenz",
-            "Breite [s]",
-            "Abstand zum vorigen [s]",
-            "Energie Σx²",
+            tr!("Zeit [s]", "Time [s]"),
+            tr!("Höhe", "Height"),
+            tr!("Prominenz", "Prominence"),
+            tr!("Breite [s]", "Width [s]"),
+            tr!("Abstand zum vorigen [s]", "Spacing from previous peak [s]"),
+            tr!("Energie Σx²", "Energy Σx²"),
         ],
     );
     for (i, p) in pk.iter().enumerate() {
@@ -141,7 +155,7 @@ pub fn peak_analysis(sig: &Signal, opt: &peaks::PeakOptions) -> AnalysisOutput {
     let py: Vec<f64> = pk.iter().map(|p| p.height).collect();
     out.plots.push(PlotSpec::xy(
         format!("Peaks – {}", sig.name),
-        "Zeit [s]",
+        tr!("Zeit [s]", "Time [s]"),
         sig.y_label(),
         vec![time_series_plot(sig, 4000), Series::line("Peaks", px, py).with_style(SeriesStyle::Points)],
     ));
@@ -156,26 +170,34 @@ pub fn trend(sig: &Signal, window_s: f64) -> AnalysisOutput {
     let ma = dsp::filter::smooth::moving_average(x, win);
     let t = sig.time();
     let lin: Vec<f64> = (0..x.len()).map(|i| icpt + slope * i as f64).collect();
-    let mut out = AnalysisOutput::new("Zeitbereich", "Trend", sig.label());
+    let mut out = AnalysisOutput::new(tr!("Zeitbereich", "Time domain"), "Trend", sig.label());
     let u = sig.unit.as_str();
     out.tables.push(Table::key_values(
         "Trend",
         vec![
-            ("Steigung", Value::Num(slope * sig.fs), &format!("{u}/s")),
-            ("Änderung über Messdauer", Value::Num(slope * (x.len() - 1) as f64), u),
-            ("Startwert (Regression)", Value::Num(icpt), u),
-            ("Fenster gleitender Mittelwert", Value::Num(window_s), "s"),
+            (tr!("Steigung", "Slope"), Value::Num(slope * sig.fs), &format!("{u}/s")),
+            (
+                tr!("Änderung über Messdauer", "Change over measurement duration"),
+                Value::Num(slope * (x.len() - 1) as f64),
+                u,
+            ),
+            (tr!("Startwert (Regression)", "Initial value (regression)"), Value::Num(icpt), u),
+            (tr!("Fenster gleitender Mittelwert", "Moving-average window"), Value::Num(window_s), "s"),
         ],
     ));
     let (tx, ty) = dsp::decimate_minmax(&t, &ma, 3000);
     out.plots.push(PlotSpec::xy(
         format!("Trend – {}", sig.name),
-        "Zeit [s]",
+        tr!("Zeit [s]", "Time [s]"),
         sig.y_label(),
         vec![
             time_series_plot(sig, 3000),
-            Series::line(format!("Gleitender Mittelwert ({} s)", fmt_num(window_s)), tx, ty),
-            Series::line("Linearer Trend", vec![t[0], *t.last().unwrap()], vec![lin[0], *lin.last().unwrap()]),
+            Series::line(tr_fmt!("Gleitender Mittelwert ({} s)", "Moving average ({} s)", fmt_num(window_s)), tx, ty),
+            Series::line(
+                tr!("Linearer Trend", "Linear trend"),
+                vec![t[0], *t.last().unwrap()],
+                vec![lin[0], *lin.last().unwrap()],
+            ),
         ],
     ));
     out
@@ -184,21 +206,21 @@ pub fn trend(sig: &Signal, window_s: f64) -> AnalysisOutput {
 /// Hüllkurve (Hilbert) im Zeitbereich.
 pub fn envelope(sig: &Signal) -> AnalysisOutput {
     let env = dsp::hilbert::envelope(&dsp::detrend_constant(&sig.values));
-    let mut out = AnalysisOutput::new("Zeitbereich", "Hüllkurve", sig.label());
+    let mut out = AnalysisOutput::new(tr!("Zeitbereich", "Time domain"), tr!("Hüllkurve", "Envelope"), sig.label());
     let t = sig.time();
     let (ex, ey) = dsp::decimate_minmax(&t, &env, 3000);
     out.tables.push(Table::key_values(
-        "Hüllkurve",
+        tr!("Hüllkurve", "Envelope"),
         vec![
             ("Maximum", dsp::min_max(&env).1.into(), sig.unit.as_str()),
-            ("Mittelwert", dsp::mean(&env).into(), sig.unit.as_str()),
+            (tr!("Mittelwert", "Mean"), dsp::mean(&env).into(), sig.unit.as_str()),
         ],
     ));
     out.plots.push(PlotSpec::xy(
-        format!("Hüllkurve – {}", sig.name),
-        "Zeit [s]",
+        tr_fmt!("Hüllkurve – {}", "Envelope – {}", sig.name),
+        tr!("Zeit [s]", "Time [s]"),
         sig.y_label(),
-        vec![time_series_plot(sig, 3000), Series::line("Hüllkurve", ex, ey)],
+        vec![time_series_plot(sig, 3000), Series::line(tr!("Hüllkurve", "Envelope"), ex, ey)],
     ));
     out
 }
@@ -208,14 +230,15 @@ pub fn autocorrelation(sig: &Signal) -> AnalysisOutput {
     let r = dsp::correlation::autocorr(&sig.values);
     let max_lag = r.len().min((sig.fs * 2.0) as usize).max(10).min(r.len());
     let lags: Vec<f64> = (0..max_lag).map(|k| k as f64 / sig.fs).collect();
-    let mut out = AnalysisOutput::new("Zeitbereich", "Autokorrelation", sig.label());
+    let mut out = AnalysisOutput::new(tr!("Zeitbereich", "Time domain"), tr!("Autokorrelation", "Autocorrelation"), sig.label());
     // erstes Maximum nach dem ersten Nulldurchgang = Periode
     if let Some(z) = r.iter().position(|v| *v < 0.0) {
         let pk = peaks::find_peaks(&r[z..max_lag], &Default::default());
         if let Some(best) = pk.iter().max_by(|a, b| a.height.total_cmp(&b.height)) {
             let period = (z + best.index) as f64 / sig.fs;
-            out.summary.push(format!(
+            out.summary.push(tr_fmt!(
                 "Dominante Periode {} s ({} Hz), Korrelation {}.",
+                "Dominant period {} s ({} Hz), correlation {}.",
                 fmt_num(period),
                 fmt_num(1.0 / period),
                 fmt_num(best.height)
@@ -224,9 +247,9 @@ pub fn autocorrelation(sig: &Signal) -> AnalysisOutput {
     }
     let (lx, ly) = dsp::decimate_minmax(&lags, &r[..max_lag], 3000);
     out.plots.push(PlotSpec::xy(
-        format!("Autokorrelation – {}", sig.name),
-        "Verschiebung [s]",
-        "Korrelation",
+        tr_fmt!("Autokorrelation – {}", "Autocorrelation – {}", sig.name),
+        tr!("Verschiebung [s]", "Lag [s]"),
+        tr!("Korrelation", "Correlation"),
         vec![Series::line("r(τ)", lx, ly)],
     ));
     out

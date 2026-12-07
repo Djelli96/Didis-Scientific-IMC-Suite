@@ -51,15 +51,21 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
 pub fn no_data(ui: &mut egui::Ui, app: &mut App) {
     ui.add_space(40.0);
     ui.vertical_centered(|ui| {
-        ui.heading("Noch keine Messdaten geladen");
+        ui.heading(tr!("Noch keine Messdaten geladen", "No measurement data loaded"));
         ui.add_space(8.0);
-        ui.label("imc-RAW (.raw/.dat), CSV/TXT oder Excel öffnen – oder einfach ins Fenster ziehen.");
+        ui.label(tr!(
+            "imc-RAW (.raw/.dat), CSV/TXT oder Excel öffnen – oder einfach ins Fenster ziehen.",
+            "Open an imc RAW (.raw/.dat), CSV/TXT or Excel file, or drop it into this window."
+        ));
         ui.add_space(12.0);
-        if ui.button(RichText::new("📂 Datei öffnen …").size(16.0)).clicked() {
+        if ui.button(RichText::new(tr!("📂 Datei öffnen …", "📂 Open file …")).size(16.0)).clicked() {
             app.open_dialog();
         }
         ui.add_space(6.0);
-        if ui.button(RichText::new("🧪 Beispielmessung laden").size(16.0)).clicked() {
+        if ui
+            .button(RichText::new(tr!("🧪 Beispielmessung laden", "🧪 Load sample data")).size(16.0))
+            .clicked()
+        {
             app.load_demo();
         }
     });
@@ -91,10 +97,22 @@ pub fn secondary(app: &mut App) -> Option<Signal> {
 pub fn aligned_pair(app: &mut App) -> Option<(Signal, Signal)> {
     let res = (|| -> anyhow::Result<(Signal, Signal)> {
         let st = &app.state;
-        let d = st.active_data().ok_or_else(|| anyhow::anyhow!("Keine Datei geladen"))?;
-        anyhow::ensure!(st.secondary != st.primary, "Bitte einen zweiten, anderen Kanal wählen (linke Leiste)");
-        let a = d.ds.channels.get(st.primary).ok_or_else(|| anyhow::anyhow!("Hauptkanal fehlt"))?;
-        let b = d.ds.channels.get(st.secondary).ok_or_else(|| anyhow::anyhow!("Zweitkanal fehlt"))?;
+        let d = st.active_data().ok_or_else(|| anyhow::anyhow!(tr!("Keine Datei geladen", "No file loaded")))?;
+        anyhow::ensure!(
+            st.secondary != st.primary,
+            tr!(
+                "Bitte einen zweiten, anderen Kanal wählen (linke Leiste)",
+                "Select a different secondary channel in the left sidebar"
+            )
+        );
+        let a =
+            d.ds.channels
+                .get(st.primary)
+                .ok_or_else(|| anyhow::anyhow!(tr!("Hauptkanal fehlt", "Primary channel is missing")))?;
+        let b =
+            d.ds.channels
+                .get(st.secondary)
+                .ok_or_else(|| anyhow::anyhow!(tr!("Zweitkanal fehlt", "Secondary channel is missing")))?;
         let (va, vb, fs, t0) = crate::data::align_pair_with_time(a, b)?;
         let fs = st.fs_override().unwrap_or(fs);
         let mk = |c: &crate::data::Channel, v: Vec<f64>| Signal {
@@ -179,19 +197,21 @@ pub fn channel_hint(ui: &mut egui::Ui, app: &App, wanted: &[crate::analysis::qua
     let Some(ch) = d.ds.channels.get(app.state.primary) else { return };
     let q = crate::analysis::quantity::quantity(&ch.unit);
     let ok = wanted.contains(&q);
-    let text = format!(
+    let text = tr_fmt!(
         "Hauptkanal: {} [{}] → {}",
+        "Primary channel: {} [{}] → {}",
         ch.name,
-        if ch.unit.is_empty() { "ohne Einheit" } else { &ch.unit },
+        if ch.unit.is_empty() { tr!("ohne Einheit", "no unit") } else { &ch.unit },
         q.name()
     );
     if ok || wanted.is_empty() {
         ui.label(RichText::new(text).weak());
     } else {
         ui.label(
-            RichText::new(format!(
+            RichText::new(tr_fmt!(
                 "{text} – für {what} wird {} erwartet",
-                wanted.iter().map(|q| q.name()).collect::<Vec<_>>().join(" oder ")
+                "{text} – {what} expects {}",
+                wanted.iter().map(|q| q.name()).collect::<Vec<_>>().join(tr!(" oder ", " or "))
             ))
             .color(egui::Color32::from_rgb(200, 130, 0)),
         );

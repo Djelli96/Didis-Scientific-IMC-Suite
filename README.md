@@ -82,6 +82,10 @@ cargo test --lib                                      # Tests
 In der Oberfläche erzeugt „🧪 Beispieldatei“ eine Demo-Messung (Wälzlager, Netz, DMS, Temperatur)
 als imc-RAW, mit der sich alle Register ausprobieren lassen.
 
+Über das Sprachmenü in der Werkzeugleiste kannst du zwischen Deutsch und Englisch wechseln.
+Mit `SUITE_LANGUAGE=en` startet die Oberfläche auf Englisch. Neu erzeugte Ergebnisse verwenden
+die gewählte Sprache; vorhandene Ergebnisse und importierte Kanalnamen bleiben unverändert.
+
 Unter Windows verwendet die Oberfläche standardmäßig OpenGL. Falls der Grafiktreiber
 damit Probleme hat, lässt sich die Anwendung mit der Umgebungsvariable
 `SUITE_RENDERER=wgpu` alternativ mit Wgpu starten.
@@ -189,8 +193,12 @@ cargo run --release --example demo_report -- ausgabe   # Generate a sample repor
 cargo test --lib                                       # Run the tests
 ```
 
-In the GUI, select “🧪 Beispieldatei” (Sample file) to generate an imc RAW demo measurement
+In the GUI, select “🧪 Sample file” to generate an imc RAW demo measurement
 with rolling-element bearing, mains, strain-gauge, and temperature data. You can use it to try every tab.
+
+Use the language menu in the toolbar to switch between German and English.
+Set `SUITE_LANGUAGE=en` to start the interface in English. New results use the selected language;
+existing results and imported channel names are unchanged.
 
 On Windows, the GUI uses OpenGL by default. If your graphics driver has trouble with OpenGL,
 set the environment variable `SUITE_RENDERER=wgpu` to launch the application with Wgpu instead.

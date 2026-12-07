@@ -182,10 +182,14 @@ fn prepare(app: &mut App, step: usize) -> Result<()> {
             .map(Arc::new)
             .collect();
             let m = &mut app.state.meta;
-            m.title = "Prüfstandsmessung Lager 6205".into();
-            m.subtitle = "Schwingung, Netzqualität und Betriebsfestigkeit".into();
+            m.title = tr!("Prüfstandsmessung Lager 6205", "Test bench measurements for bearing 6205").into();
+            m.subtitle = tr!(
+                "Schwingung, Netzqualität und Betriebsfestigkeit",
+                "Vibration, power quality, and fatigue strength"
+            )
+            .into();
             m.project = "Demo".into();
-            m.test_object = "Antrieb A1, Lager B-Seite".into();
+            m.test_object = tr!("Antrieb A1, Lager B-Seite", "Drive A1, bearing on side B").into();
             m.author = "Didi".into();
             app.state.tab = Tab::Report;
         }

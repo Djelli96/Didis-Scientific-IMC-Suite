@@ -43,7 +43,8 @@ impl<'a> Fields<'a> {
         if s.is_empty() {
             return Ok(0);
         }
-        s.parse::<i64>().map_err(|e| anyhow!("{key}: Ganzzahl '{s}' ungültig: {e}"))
+        s.parse::<i64>()
+            .map_err(|e| anyhow!(tr_fmt!("{key}: Ganzzahl '{s}' ungültig: {e}", "{key}: invalid integer '{s}': {e}")))
     }
 
     pub fn uint(&mut self) -> Result<u64> {
@@ -54,7 +55,7 @@ impl<'a> Fields<'a> {
 
     pub fn usize(&mut self) -> Result<usize> {
         let value = self.uint()?;
-        usize::try_from(value).map_err(|_| anyhow!("{}: Wert {value} zu groß", self.key))
+        usize::try_from(value).map_err(|_| anyhow!("{}", tr_fmt!("{}: Wert {value} zu groß", "{}: value {value} is too large", self.key)))
     }
 
     pub fn float(&mut self) -> Result<f64> {
@@ -65,7 +66,8 @@ impl<'a> Fields<'a> {
         }
         // Manche Geräte schreiben Dezimalkomma nicht – aber sicherheitshalber 'D'-Exponent (Fortran) zulassen
         let s2 = s.replace(['D', 'd'], "E");
-        s2.parse::<f64>().map_err(|e| anyhow!("{key}: Zahl '{s}' ungültig: {e}"))
+        s2.parse::<f64>()
+            .map_err(|e| anyhow!(tr_fmt!("{key}: Zahl '{s}' ungültig: {e}", "{key}: invalid number '{s}': {e}")))
     }
 
     /// Längenpräfixierter Text: `<länge>,<bytes>`; danach folgt ggf. ein Komma.
@@ -73,11 +75,12 @@ impl<'a> Fields<'a> {
         let key = self.key;
         let len = self.usize()?;
         let start = self.pos;
-        let bytes = self
-            .data
-            .get(start..)
-            .and_then(|remaining| remaining.get(..len))
-            .ok_or_else(|| anyhow!("{key}: Textlänge {len} überschreitet den Key-Inhalt"))?;
+        let bytes = self.data.get(start..).and_then(|remaining| remaining.get(..len)).ok_or_else(|| {
+            anyhow!(tr_fmt!(
+                "{key}: Textlänge {len} überschreitet den Key-Inhalt",
+                "{key}: text length {len} exceeds the key length"
+            ))
+        })?;
         self.pos = start + len;
         if self.pos < self.data.len() && self.data[self.pos] == b',' {
             self.pos += 1;

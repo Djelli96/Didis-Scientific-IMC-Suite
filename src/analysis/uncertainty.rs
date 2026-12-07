@@ -24,8 +24,8 @@ impl Distribution {
 
     pub fn name(self) -> &'static str {
         match self {
-            Distribution::Rectangular => "Rechteck",
-            Distribution::Triangular => "Dreieck",
+            Distribution::Rectangular => tr!("Rechteck", "Rectangular"),
+            Distribution::Triangular => tr!("Dreieck", "Triangular"),
             Distribution::Normal => "Normal (k = 2)",
         }
     }
@@ -51,10 +51,21 @@ pub fn gum(sig: &Signal, type_b: &[TypeB], coverage_factor: f64) -> AnalysisOutp
     let u_a = sd / n.sqrt();
     let u = sig.unit.as_str();
     let mut budget = Table::new(
-        "Unsicherheitsbudget",
-        &["Quelle", "Typ", "Verteilung", "Standardunsicherheit u", "Anteil an u_c² [%]"],
+        tr!("Unsicherheitsbudget", "Uncertainty budget"),
+        &[
+            tr!("Quelle", "Source"),
+            tr!("Typ", "Type"),
+            tr!("Verteilung", "Distribution"),
+            tr!("Standardunsicherheit u", "Standard uncertainty u"),
+            tr!("Anteil an u_c² [%]", "Share of u_c² [%]"),
+        ],
     );
-    let mut comps = vec![("Wiederholbarkeit (Streuung)".to_string(), "A", "Normal".to_string(), u_a)];
+    let mut comps = vec![(
+        tr!("Wiederholbarkeit (Streuung)", "Repeatability (spread)").to_string(),
+        "A",
+        "Normal".to_string(),
+        u_a,
+    )];
     for b in type_b {
         comps.push((b.name.clone(), "B", b.distribution.name().to_string(), b.half_width / b.distribution.divisor()));
     }
@@ -70,31 +81,37 @@ pub fn gum(sig: &Signal, type_b: &[TypeB], coverage_factor: f64) -> AnalysisOutp
         ]);
     }
     let big_u = coverage_factor * uc;
-    let mut out = AnalysisOutput::new("Messunsicherheit", "Messunsicherheit nach GUM", sig.label());
-    out.tables.push(budget.with_note(format!("Einheit der Unsicherheiten: {u}")));
+    let mut out = AnalysisOutput::new(
+        tr!("Messunsicherheit", "Measurement uncertainty"),
+        tr!("Messunsicherheit nach GUM", "Measurement uncertainty according to the GUM"),
+        sig.label(),
+    );
+    out.tables
+        .push(budget.with_note(tr_fmt!("Einheit der Unsicherheiten: {u}", "Uncertainty unit: {u}")));
     out.tables.push(Table::key_values(
-        "Ergebnis",
+        tr!("Ergebnis", "Result"),
         vec![
-            ("Mittelwert", mean.into(), u),
-            ("Standardabweichung (Einzelwert)", sd.into(), u),
-            ("Anzahl Werte", (x.len()).into(), ""),
-            ("Kombinierte Standardunsicherheit u_c", uc.into(), u),
-            ("Erweiterungsfaktor k", coverage_factor.into(), ""),
-            ("Erweiterte Unsicherheit U", big_u.into(), u),
-            ("Vertrauensbereich unten", (mean - big_u).into(), u),
-            ("Vertrauensbereich oben", (mean + big_u).into(), u),
+            (tr!("Mittelwert", "Mean"), mean.into(), u),
+            (tr!("Standardabweichung (Einzelwert)", "Standard deviation (single measurement)"), sd.into(), u),
+            (tr!("Anzahl Werte", "Sample count"), (x.len()).into(), ""),
+            (tr!("Kombinierte Standardunsicherheit u_c", "Combined standard uncertainty u_c"), uc.into(), u),
+            (tr!("Erweiterungsfaktor k", "Coverage factor k"), coverage_factor.into(), ""),
+            (tr!("Erweiterte Unsicherheit U", "Expanded uncertainty U"), big_u.into(), u),
+            (tr!("Vertrauensbereich unten", "Lower confidence limit"), (mean - big_u).into(), u),
+            (tr!("Vertrauensbereich oben", "Upper confidence limit"), (mean + big_u).into(), u),
         ],
     ));
-    out.summary.push(format!(
+    out.summary.push(tr_fmt!(
         "Messergebnis: ({} ± {}) {u}, k = {}",
+        "Measurement result: ({} ± {}) {u}, k = {}",
         fmt_num(mean),
         fmt_num(big_u),
         fmt_num(coverage_factor)
     ));
     if x.len() > 1000 {
         out.summary.push(
-            "Hinweis: Bei sehr vielen autokorrelierten Abtastwerten unterschätzt σ/√n die Typ-A-Unsicherheit. \
-             Für Wiederholmessungen besser Mittelwerte mehrerer unabhängiger Messungen verwenden."
+            tr!("Hinweis: Bei sehr vielen autokorrelierten Abtastwerten unterschätzt σ/√n die Typ-A-Unsicherheit. \
+             Für Wiederholmessungen besser Mittelwerte mehrerer unabhängiger Messungen verwenden.", "Note: When many samples are autocorrelated, σ/√n underestimates Type A uncertainty. For repeat measurements, prefer the means from several independent measurements.")
                 .into(),
         );
     }

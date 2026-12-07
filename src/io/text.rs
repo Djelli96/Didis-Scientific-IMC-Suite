@@ -17,7 +17,7 @@ enum Delim {
 pub fn read_text(bytes: &[u8]) -> anyhow::Result<RawTable> {
     let text = decode(bytes);
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    anyhow::ensure!(!lines.is_empty(), "Die Datei ist leer");
+    anyhow::ensure!(!lines.is_empty(), tr!("Die Datei ist leer", "The file is empty"));
 
     let candidates = [
         (Delim::Char(';'), ','),
@@ -47,7 +47,13 @@ pub fn read_text(bytes: &[u8]) -> anyhow::Result<RawTable> {
         }
     }
     let (score, delim, dec) = best.unwrap();
-    anyhow::ensure!(score > 0, "Keine numerischen Daten gefunden – Format nicht erkannt");
+    anyhow::ensure!(
+        score > 0,
+        tr!(
+            "Keine numerischen Daten gefunden – Format nicht erkannt",
+            "No numeric data found; format not recognized"
+        )
+    );
 
     let grid: Vec<Vec<Cell>> = lines
         .iter()
@@ -72,11 +78,17 @@ pub fn read_text(bytes: &[u8]) -> anyhow::Result<RawTable> {
         .collect();
     let mut t = grid_to_table(&grid)?;
     let dname = match delim {
-        Delim::Char('\t') => "Tabulator".to_string(),
+        Delim::Char('\t') => tr!("Tabulator", "tab").to_string(),
         Delim::Char(c) => format!("'{c}'"),
-        Delim::Whitespace => "Leerzeichen".to_string(),
+        Delim::Whitespace => tr!("Leerzeichen", "whitespace").to_string(),
     };
-    t.notes.insert(0, format!("Trennzeichen {dname}, Dezimalzeichen '{dec}' erkannt."));
+    t.notes.insert(
+        0,
+        tr_fmt!(
+            "Trennzeichen {dname}, Dezimalzeichen '{dec}' erkannt.",
+            "Detected {dname} separator and '{dec}' decimal mark."
+        ),
+    );
     Ok(t)
 }
 

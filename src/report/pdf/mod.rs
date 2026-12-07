@@ -9,9 +9,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use super::document::{Block, Composed, ReportData};
+use super::document::{Block, Composed, ReportData, creation_stamp};
 use super::model::{Table, Value};
-use crate::{APP_NAME, APP_VERSION};
+use crate::APP_NAME;
 
 use font::{sanitize, text_width, wrap};
 use writer::{Image, Info, PageContent};
@@ -296,7 +296,7 @@ impl Layout {
     }
 
     fn figure(&mut self, png: &[u8], caption: &str) -> Result<()> {
-        let img = image::load_from_memory(png).context("Abbildung lesen")?.to_rgb8();
+        let img = image::load_from_memory(png).context(tr!("Abbildung lesen", "Read figure"))?.to_rgb8();
         let (iw, ih) = img.dimensions();
         let w = RIGHT - LEFT;
         let h = w * ih as f64 / iw as f64;
@@ -324,14 +324,17 @@ fn title_page(data: &ReportData) -> Vec<u8> {
     let mut l = Layout::new();
     l.fill_rect(0.0, PAGE_H - 150.0, PAGE_W, 150.0, ACCENT);
     l.text(LEFT, PAGE_H - 60.0, 11.0, Font::Bold, (1.0, 1.0, 1.0), APP_NAME);
-    l.text(LEFT, PAGE_H - 78.0, 9.0, Font::Regular, (0.85, 0.9, 1.0), "Messdatenanalyse und Prüfbericht");
-    let title = if data.meta.title.trim().is_empty() {
-        "Messbericht".to_string()
-    } else {
-        data.meta.title.clone()
-    };
+    l.text(
+        LEFT,
+        PAGE_H - 78.0,
+        9.0,
+        Font::Regular,
+        (0.85, 0.9, 1.0),
+        tr!("Messdatenanalyse und Prüfbericht", "Measurement data analysis and test report"),
+    );
+    let title = data.meta.title_or_default();
     l.y = PAGE_H - 230.0;
-    for line in wrap(&sanitize(&title), 26.0, true, RIGHT - LEFT) {
+    for line in wrap(&sanitize(title), 26.0, true, RIGHT - LEFT) {
         l.y -= 32.0;
         l.text(LEFT, l.y, 26.0, Font::Bold, TEXT, &line);
     }
@@ -356,7 +359,7 @@ fn title_page(data: &ReportData) -> Vec<u8> {
             l.text(LEFT + 160.0, l.y, 11.0, Font::Regular, TEXT, line);
         }
     }
-    let stamp = format!("Erstellt mit {APP_NAME} {APP_VERSION} am {}", chrono::Local::now().format("%d.%m.%Y %H:%M"));
+    let stamp = creation_stamp();
     l.text(LEFT, 50.0, 8.5, Font::Italic, (0.45, 0.45, 0.45), &sanitize(&stamp));
     l.ops
 }
@@ -390,7 +393,7 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
         }
         if k == 0 {
             toc_layout.y -= 22.0;
-            toc_layout.text(LEFT, toc_layout.y, 17.0, Font::Bold, ACCENT, "Inhalt");
+            toc_layout.text(LEFT, toc_layout.y, 17.0, Font::Bold, ACCENT, tr!("Inhalt", "Contents"));
             toc_layout.y -= 14.0;
         }
         for (level, text, page) in chunk {
@@ -427,7 +430,7 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
     pages.extend(toc_pages_content);
     pages.extend(body);
     let total = pages.len();
-    let title = sanitize(if data.meta.title.trim().is_empty() { "Messbericht" } else { &data.meta.title });
+    let title = sanitize(data.meta.title_or_default());
     let date = sanitize(&data.meta.date);
     for (p, page) in pages.iter_mut().enumerate().skip(1) {
         let mut l = Layout::new();
@@ -442,7 +445,7 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
         l.text(RIGHT - text_width(&app, 8.0, true), PAGE_H - 34.0, 8.0, Font::Bold, ACCENT, &app);
         l.line(LEFT, PAGE_H - 40.0, RIGHT, PAGE_H - 40.0, 0.5, (0.75, 0.75, 0.75));
         l.line(LEFT, 42.0, RIGHT, 42.0, 0.5, (0.75, 0.75, 0.75));
-        let s = format!("Seite {} von {}", p + 1, total);
+        let s = tr_fmt!("Seite {} von {}", "Page {} of {}", p + 1, total);
         l.text(RIGHT - text_width(&s, 8.0, false), 30.0, 8.0, Font::Regular, (0.4, 0.4, 0.4), &s);
         if !date.is_empty() {
             l.text(LEFT, 30.0, 8.0, Font::Regular, (0.4, 0.4, 0.4), &date);
@@ -460,5 +463,5 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
 
 pub fn export(data: &ReportData, composed: &Composed, path: &Path) -> Result<()> {
     let bytes = render(data, composed)?;
-    std::fs::write(path, bytes).with_context(|| format!("PDF '{}' konnte nicht geschrieben werden", path.display()))
+    std::fs::write(path, bytes).with_context(|| tr_fmt!("PDF '{}' konnte nicht geschrieben werden", "Could not write PDF file '{}'", path.display()))
 }

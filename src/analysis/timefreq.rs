@@ -37,21 +37,21 @@ pub fn spectrogram(sig: &Signal, nperseg: usize, overlap_pct: f64) -> AnalysisOu
     let mut z = tf.values.clone();
     to_db(&mut z);
     let (t, z) = reduce_cols(&z, &tf.time, 600);
-    let mut out = AnalysisOutput::new("Zeit-Frequenz", "Spektrogramm", sig.label());
+    let mut out = AnalysisOutput::new(tr!("Zeit-Frequenz", "Time–frequency"), tr!("Spektrogramm", "Spectrogram"), sig.label());
     out.tables.push(Table::key_values(
         "Parameter",
         vec![
-            ("Segmentlänge", nperseg.into(), "Werte"),
-            ("Überlappung", Value::Num(100.0 * nov as f64 / nperseg as f64), "%"),
-            ("Zeitschritte", tf.time.len().into(), ""),
-            ("Frequenzauflösung", Value::Num(sig.fs / nperseg as f64), "Hz"),
+            (tr!("Segmentlänge", "Segment length"), nperseg.into(), tr!("Werte", "Samples")),
+            (tr!("Überlappung", "Overlap"), Value::Num(100.0 * nov as f64 / nperseg as f64), "%"),
+            (tr!("Zeitschritte", "Time steps"), tf.time.len().into(), ""),
+            (tr!("Frequenzauflösung", "Frequency resolution"), Value::Num(sig.fs / nperseg as f64), "Hz"),
         ],
     ));
     out.plots.push(PlotSpec::Heatmap {
-        title: format!("Spektrogramm – {}", sig.name),
-        x_label: "Zeit [s]".into(),
-        y_label: "Frequenz [Hz]".into(),
-        z_label: "Leistung [dB re max]".into(),
+        title: tr_fmt!("Spektrogramm – {}", "Spectrogram – {}", sig.name),
+        x_label: tr!("Zeit [s]", "Time [s]").into(),
+        y_label: tr!("Frequenz [Hz]", "Frequency [Hz]").into(),
+        z_label: tr!("Leistung [dB re max]", "Power [dB re max]").into(),
         x: t.iter().map(|v| v + sig.t0).collect(),
         y: tf.freq,
         z,
@@ -64,11 +64,15 @@ pub fn stft(sig: &Signal, nperseg: usize) -> AnalysisOutput {
     let nperseg = spectral::segment_length(sig.values.len(), nperseg);
     let tf = spectral::stft(&sig.values, sig.fs, nperseg, nperseg / 2);
     let (t, z) = reduce_cols(&tf.values, &tf.time, 600);
-    let mut out = AnalysisOutput::new("Zeit-Frequenz", "Kurzzeit-Fourier-Transformation (STFT)", sig.label());
+    let mut out = AnalysisOutput::new(
+        tr!("Zeit-Frequenz", "Time–frequency"),
+        tr!("Kurzzeit-Fourier-Transformation (STFT)", "Short-time Fourier transform (STFT)"),
+        sig.label(),
+    );
     out.plots.push(PlotSpec::Heatmap {
-        title: format!("STFT-Betrag – {}", sig.name),
-        x_label: "Zeit [s]".into(),
-        y_label: "Frequenz [Hz]".into(),
+        title: tr_fmt!("STFT-Betrag – {}", "STFT magnitude – {}", sig.name),
+        x_label: tr!("Zeit [s]", "Time [s]").into(),
+        y_label: tr!("Frequenz [Hz]", "Frequency [Hz]").into(),
         z_label: format!("Amplitude [{}]", sig.unit_or("–")),
         x: t.iter().map(|v| v + sig.t0).collect(),
         y: tf.freq,
@@ -80,19 +84,28 @@ pub fn stft(sig: &Signal, nperseg: usize) -> AnalysisOutput {
 
 pub fn wavelet(sig: &Signal) -> AnalysisOutput {
     let c = cwt::morlet_cwt(&sig.values, sig.fs, 64, 6.0, 800);
-    let mut out = AnalysisOutput::new("Zeit-Frequenz", "Wavelet-Skalogramm (Morlet)", sig.label());
+    let mut out = AnalysisOutput::new(
+        tr!("Zeit-Frequenz", "Time–frequency"),
+        tr!("Wavelet-Skalogramm (Morlet)", "Wavelet scalogram (Morlet)"),
+        sig.label(),
+    );
     // Frequenzen absteigend → für die Darstellung aufsteigend sortieren
     let mut idx: Vec<usize> = (0..c.freq.len()).collect();
     idx.sort_by(|&a, &b| c.freq[a].total_cmp(&c.freq[b]));
     let mut z: Vec<Vec<f64>> = idx.iter().map(|&i| c.power[i].clone()).collect();
     to_db(&mut z);
-    out.summary
-        .push("Morlet-Wavelet ω₀ = 6, 64 Skalen, Leistung in dB bezogen auf das Maximum.".into());
+    out.summary.push(
+        tr!(
+            "Morlet-Wavelet ω₀ = 6, 64 Skalen, Leistung in dB bezogen auf das Maximum.",
+            "Morlet wavelet ω₀ = 6, 64 scales, with power in dB relative to the maximum."
+        )
+        .into(),
+    );
     out.plots.push(PlotSpec::Heatmap {
-        title: format!("Wavelet-Skalogramm – {}", sig.name),
-        x_label: "Zeit [s]".into(),
-        y_label: "Frequenz [Hz]".into(),
-        z_label: "Leistung [dB re max]".into(),
+        title: tr_fmt!("Wavelet-Skalogramm – {}", "Wavelet scalogram – {}", sig.name),
+        x_label: tr!("Zeit [s]", "Time [s]").into(),
+        y_label: tr!("Frequenz [Hz]", "Frequency [Hz]").into(),
+        z_label: tr!("Leistung [dB re max]", "Power [dB re max]").into(),
         x: c.time.iter().map(|v| v + sig.t0).collect(),
         y: idx.iter().map(|&i| c.freq[i]).collect(),
         z,
@@ -114,13 +127,18 @@ pub fn waterfall(sig: &Signal, nperseg: usize, n_lines: usize) -> AnalysisOutput
         let y: Vec<f64> = tf.values.iter().map(|row| row[ti] + offset).collect();
         series.push(Series::line(format!("t = {:.3} s", tf.time[ti] + sig.t0), tf.freq.clone(), y));
     }
-    let mut out = AnalysisOutput::new("Zeit-Frequenz", "Wasserfalldiagramm", sig.label());
-    out.summary
-        .push("Jede Linie ist ein Spektrum; die Linien sind zeitlich nach oben versetzt.".into());
+    let mut out = AnalysisOutput::new(tr!("Zeit-Frequenz", "Time–frequency"), tr!("Wasserfalldiagramm", "Waterfall plot"), sig.label());
+    out.summary.push(
+        tr!(
+            "Jede Linie ist ein Spektrum; die Linien sind zeitlich nach oben versetzt.",
+            "Each line is a spectrum; later times are plotted with a greater vertical offset."
+        )
+        .into(),
+    );
     out.plots.push(PlotSpec::xy(
-        format!("Wasserfall – {}", sig.name),
-        "Frequenz [Hz]",
-        format!("Amplitude [{}] (versetzt)", sig.unit_or("–")),
+        tr_fmt!("Wasserfall – {}", "Waterfall – {}", sig.name),
+        tr!("Frequenz [Hz]", "Frequency [Hz]"),
+        tr_fmt!("Amplitude [{}] (versetzt)", "Amplitude [{}] (offset)", sig.unit_or("–")),
         series,
     ));
     out

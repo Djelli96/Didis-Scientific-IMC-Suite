@@ -89,27 +89,27 @@ impl Stats {
     pub fn rows(&self) -> Vec<(&'static str, f64, bool)> {
         // (Name, Wert, hat Einheit des Signals)
         vec![
-            ("Anzahl Werte", self.n as f64, false),
-            ("Mittelwert", self.mean, true),
+            (tr!("Anzahl Werte", "Sample count"), self.n as f64, false),
+            (tr!("Mittelwert", "Mean"), self.mean, true),
             ("Median", self.median, true),
             ("Minimum", self.min, true),
             ("Maximum", self.max, true),
-            ("Spitze-Spitze", self.peak_to_peak, true),
-            ("Effektivwert (RMS)", self.rms, true),
-            ("Standardabweichung", self.std, true),
-            ("Varianz", self.variance, false),
-            ("Schiefe", self.skewness, false),
-            ("Exzess (Kurtosis − 3)", self.kurtosis, false),
-            ("Energie Σx²", self.energy, false),
+            (tr!("Spitze-Spitze", "Peak to peak"), self.peak_to_peak, true),
+            (tr!("Effektivwert (RMS)", "RMS"), self.rms, true),
+            (tr!("Standardabweichung", "Standard deviation"), self.std, true),
+            (tr!("Varianz", "Variance"), self.variance, false),
+            (tr!("Schiefe", "Skewness"), self.skewness, false),
+            (tr!("Exzess (Kurtosis − 3)", "Excess kurtosis (kurtosis − 3)"), self.kurtosis, false),
+            (tr!("Energie Σx²", "Energy Σx²"), self.energy, false),
             ("MAD", self.mad, true),
             ("IQR", self.iqr, true),
-            ("Variationskoeffizient", self.cv, false),
-            ("KI 95 % unten", self.ci_lower, true),
-            ("KI 95 % oben", self.ci_upper, true),
-            ("Quantil 1 %", self.q01, true),
-            ("Quantil 5 %", self.q05, true),
-            ("Quantil 95 %", self.q95, true),
-            ("Quantil 99 %", self.q99, true),
+            (tr!("Variationskoeffizient", "Coefficient of variation"), self.cv, false),
+            (tr!("KI 95 % unten", "95% CI lower bound"), self.ci_lower, true),
+            (tr!("KI 95 % oben", "95% CI upper bound"), self.ci_upper, true),
+            (tr!("Quantil 1 %", "1st percentile"), self.q01, true),
+            (tr!("Quantil 5 %", "5th percentile"), self.q05, true),
+            (tr!("Quantil 95 %", "95th percentile"), self.q95, true),
+            (tr!("Quantil 99 %", "99th percentile"), self.q99, true),
         ]
     }
 
@@ -132,9 +132,13 @@ impl Stats {
 /// Statistik mehrerer Kanäle: Tabelle „Kennwert × Kanal“ (passt auch bei vielen
 /// Kennwerten auf eine Seite) und Boxplot.
 pub fn statistics_table(signals: &[Signal]) -> AnalysisOutput {
-    let mut out = AnalysisOutput::new("Statistik", "Statistische Kennwerte", "alle Kanäle");
+    let mut out = AnalysisOutput::new(
+        tr!("Statistik", "Statistics"),
+        tr!("Statistische Kennwerte", "Summary statistics"),
+        tr!("alle Kanäle", "All channels"),
+    );
     let stats: Vec<Stats> = signals.iter().map(|s| describe(&s.values, 0.95)).collect();
-    let mut headers = vec!["Kennwert".to_string()];
+    let mut headers = vec![tr!("Kennwert", "Metric").to_string()];
     headers.extend(signals.iter().map(|s| {
         if s.unit.is_empty() {
             s.name.clone()
@@ -143,7 +147,7 @@ pub fn statistics_table(signals: &[Signal]) -> AnalysisOutput {
         }
     }));
     let mut t = Table {
-        title: "Statistik je Kanal".into(),
+        title: tr!("Statistik je Kanal", "Statistics by channel").into(),
         headers,
         ..Default::default()
     };
@@ -164,8 +168,8 @@ pub fn statistics_table(signals: &[Signal]) -> AnalysisOutput {
         .map(|(s, st)| (s.name.clone(), st.box_stats(&sorted_copy(&s.values))))
         .collect();
     out.plots.push(PlotSpec::Boxes {
-        title: "Boxplot je Kanal".into(),
-        y_label: "Wert".into(),
+        title: tr!("Boxplot je Kanal", "Box plot by channel").into(),
+        y_label: tr!("Wert", "Value").into(),
         items,
     });
     out
@@ -173,7 +177,7 @@ pub fn statistics_table(signals: &[Signal]) -> AnalysisOutput {
 
 /// Verteilung eines Signals: Histogramm und Q-Q-Plot gegen Normalverteilung.
 pub fn distribution(sig: &Signal, bins: usize) -> AnalysisOutput {
-    let mut out = AnalysisOutput::new("Statistik", "Verteilung", &sig.name);
+    let mut out = AnalysisOutput::new(tr!("Statistik", "Statistics"), tr!("Verteilung", "Distribution"), &sig.name);
     let s = sorted_copy(&sig.values);
     let st = describe(&sig.values, 0.95);
     let bins = bins.max(5);
@@ -186,10 +190,10 @@ pub fn distribution(sig: &Signal, bins: usize) -> AnalysisOutput {
     }
     let centers: Vec<f64> = (0..bins).map(|i| lo + (i as f64 + 0.5) * w).collect();
     out.plots.push(PlotSpec::xy(
-        format!("Histogramm – {}", sig.name),
+        tr_fmt!("Histogramm – {}", "Histogram – {}", sig.name),
         sig.y_label(),
-        "Häufigkeit",
-        vec![Series::line("Häufigkeit", centers, counts).with_style(SeriesStyle::Bars)],
+        tr!("Häufigkeit", "Count"),
+        vec![Series::line(tr!("Häufigkeit", "Count"), centers, counts).with_style(SeriesStyle::Bars)],
     ));
     // Q-Q: theoretische Quantile (Filliben) gegen geordnete Werte
     let n = s.len();
@@ -203,22 +207,23 @@ pub fn distribution(sig: &Signal, bins: usize) -> AnalysisOutput {
     let line_x = vec![-4.0, 4.0];
     let line_y = vec![st.mean - 4.0 * st.std, st.mean + 4.0 * st.std];
     out.plots.push(PlotSpec::xy(
-        format!("Q-Q-Plot (Normalverteilung) – {}", sig.name),
-        "Theoretische Quantile",
-        "Geordnete Werte",
+        tr_fmt!("Q-Q-Plot (Normalverteilung) – {}", "Normal Q–Q plot – {}", sig.name),
+        tr!("Theoretische Quantile", "Theoretical quantiles"),
+        tr!("Geordnete Werte", "Ordered values"),
         vec![
-            Series::line("Messwerte", qx, qy).with_style(SeriesStyle::Points),
-            Series::line("Normalverteilung", line_x, line_y),
+            Series::line(tr!("Messwerte", "Measured values"), qx, qy).with_style(SeriesStyle::Points),
+            Series::line(tr!("Normalverteilung", "Normal distribution"), line_x, line_y),
         ],
     ));
-    out.summary.push(format!(
+    out.summary.push(tr_fmt!(
         "Schiefe {} / Exzess {} – {}",
+        "Skewness {} / excess kurtosis {} – {}",
         crate::report::fmt_num(st.skewness),
         crate::report::fmt_num(st.kurtosis),
         if st.skewness.abs() < 0.5 && st.kurtosis.abs() < 1.0 {
-            "annähernd normalverteilt"
+            tr!("annähernd normalverteilt", "approximately normally distributed")
         } else {
-            "deutlich nicht normalverteilt"
+            tr!("deutlich nicht normalverteilt", "clearly not normally distributed")
         }
     ));
     out

@@ -9,14 +9,15 @@ use super::text::parse_num;
 use crate::data::RawTable;
 
 pub fn read_excel(path: &Path) -> anyhow::Result<RawTable> {
-    let mut wb = open_workbook_auto(path).map_err(|e| anyhow::anyhow!("Excel-Datei kann nicht geöffnet werden: {e}"))?;
+    let mut wb =
+        open_workbook_auto(path).map_err(|e| anyhow::anyhow!(tr_fmt!("Excel-Datei kann nicht geöffnet werden: {e}", "Could not open Excel file: {e}")))?;
     let sheets = wb.sheet_names().to_vec();
-    let mut last_err = anyhow::anyhow!("Arbeitsmappe enthält keine Tabellenblätter");
+    let mut last_err = anyhow::anyhow!(tr!("Arbeitsmappe enthält keine Tabellenblätter", "The workbook has no worksheets"));
     for name in sheets {
         let range = match wb.worksheet_range(&name) {
             Ok(r) => r,
             Err(e) => {
-                last_err = anyhow::anyhow!("Blatt '{name}': {e}");
+                last_err = anyhow::anyhow!(tr_fmt!("Blatt '{name}': {e}", "Sheet '{name}': {e}"));
                 continue;
             }
         };
@@ -43,10 +44,10 @@ pub fn read_excel(path: &Path) -> anyhow::Result<RawTable> {
             Ok(mut t) => {
                 t.source = path.to_path_buf();
                 t.format = "Excel".into();
-                t.notes.insert(0, format!("Tabellenblatt '{name}' gelesen."));
+                t.notes.insert(0, tr_fmt!("Tabellenblatt '{name}' gelesen.", "Read worksheet '{name}'."));
                 return Ok(t);
             }
-            Err(e) => last_err = anyhow::anyhow!("Blatt '{name}': {e}"),
+            Err(e) => last_err = anyhow::anyhow!(tr_fmt!("Blatt '{name}': {e}", "Sheet '{name}': {e}")),
         }
     }
     Err(last_err)

@@ -235,15 +235,35 @@ pub fn anomaly_analysis(sig: &Signal, contamination: f64) -> AnalysisOutput {
     let sample: Vec<f64> = x.iter().step_by(step).copied().collect();
     let map = |v: Vec<usize>| v.into_iter().map(|i| i * step).collect::<Vec<_>>();
     let methods: Vec<(&str, Vec<usize>, bool)> = vec![
-        ("Z-Score (|z| > 3)", zscore(x, 3.0), false),
-        ("Robuster Z-Score (MAD, > 3,5)", robust_zscore(x, 3.5), false),
-        ("Tukey IQR (1,5)", iqr(x, 1.5), false),
+        (tr!("Z-Score (|z| > 3)", "Z-score (|z| > 3)"), zscore(x, 3.0), false),
+        (
+            tr!("Robuster Z-Score (MAD, > 3,5)", "Robust z-score (MAD, > 3.5)"),
+            robust_zscore(x, 3.5),
+            false,
+        ),
+        (tr!("Tukey IQR (1,5)", "Tukey IQR (1.5)"), iqr(x, 1.5), false),
         ("Isolation Forest", map(isolation_forest(&sample, contamination)), step > 1),
-        ("DBSCAN (ε = 0,5σ, min. 5)", map(dbscan(&sample, 0.5, 5)), step > 1),
+        (
+            tr!("DBSCAN (ε = 0,5σ, min. 5)", "DBSCAN (ε = 0.5σ, min. 5)"),
+            map(dbscan(&sample, 0.5, 5)),
+            step > 1,
+        ),
         ("Local Outlier Factor (k = 20)", map(lof(&sample, 20, contamination)), step > 1),
     ];
-    let mut out = AnalysisOutput::new("Signalqualität", "Ausreißer- und Anomalieerkennung", sig.label());
-    let mut t = Table::new("Verfahren", &["Methode", "Anzahl Ausreißer", "Anteil [%]", "Basis"]);
+    let mut out = AnalysisOutput::new(
+        tr!("Signalqualität", "Signal quality"),
+        tr!("Ausreißer- und Anomalieerkennung", "Outlier and anomaly detection"),
+        sig.label(),
+    );
+    let mut t = Table::new(
+        tr!("Verfahren", "Method"),
+        &[
+            tr!("Methode", "Method"),
+            tr!("Anzahl Ausreißer", "Number of outliers"),
+            tr!("Anteil [%]", "Share [%]"),
+            tr!("Basis", "Data used"),
+        ],
+    );
     for (name, idx, sampled) in &methods {
         let base = if *sampled { sample.len() } else { x.len() };
         t.push(vec![
@@ -251,14 +271,15 @@ pub fn anomaly_analysis(sig: &Signal, contamination: f64) -> AnalysisOutput {
             idx.len().into(),
             Value::Num(100.0 * idx.len() as f64 / base as f64),
             Value::Text(if *sampled {
-                format!("Stichprobe jeder {step}. Wert")
+                tr_fmt!("Stichprobe jeder {step}. Wert", "Every {step} samples")
             } else {
-                "alle Werte".into()
+                tr!("alle Werte", "All samples").into()
             }),
         ]);
     }
-    out.tables.push(t.with_note(format!(
+    out.tables.push(t.with_note(tr_fmt!(
         "Isolation Forest und LOF markieren per Definition den Anteil {:.1} % (Kontamination).",
+        "Isolation Forest and LOF flag {:.1}% of samples by design (contamination).",
         contamination * 100.0
     )));
     let robust = &methods[1].1;
@@ -266,10 +287,13 @@ pub fn anomaly_analysis(sig: &Signal, contamination: f64) -> AnalysisOutput {
     let px: Vec<f64> = robust.iter().take(5000).map(|&i| t0 + i as f64 / sig.fs).collect();
     let py: Vec<f64> = robust.iter().take(5000).map(|&i| x[i]).collect();
     out.plots.push(PlotSpec::xy(
-        format!("Ausreißer (robuster Z-Score) – {}", sig.name),
-        "Zeit [s]",
+        tr_fmt!("Ausreißer (robuster Z-Score) – {}", "Outliers (robust z-score) – {}", sig.name),
+        tr!("Zeit [s]", "Time [s]"),
         sig.y_label(),
-        vec![time_series_plot(sig, 4000), Series::line("Ausreißer", px, py).with_style(SeriesStyle::Points)],
+        vec![
+            time_series_plot(sig, 4000),
+            Series::line(tr!("Ausreißer", "Outliers"), px, py).with_style(SeriesStyle::Points),
+        ],
     ));
     out
 }

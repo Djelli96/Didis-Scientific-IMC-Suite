@@ -15,7 +15,7 @@ impl Window {
 
     pub fn name(self) -> &'static str {
         match self {
-            Window::Rectangular => "Rechteck",
+            Window::Rectangular => tr!("Rechteck", "Rectangular"),
             Window::Hann => "Hann",
             Window::Hamming => "Hamming",
             Window::FlatTop => "Flat-Top",

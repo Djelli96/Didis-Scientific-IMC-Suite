@@ -35,14 +35,21 @@ pub struct Signal {
 
 impl Signal {
     pub fn from_channel(ch: &Channel, fs_override: Option<f64>) -> anyhow::Result<Self> {
-        let fs = fs_override
-            .or(ch.sample_rate())
-            .ok_or_else(|| anyhow::anyhow!("Kanal '{}': Abtastrate unbekannt – bitte in der Kopfzeile manuell setzen", ch.name))?;
-        anyhow::ensure!(fs.is_finite() && fs > 0.0, "Ungültige Abtastrate {fs}");
+        let fs = fs_override.or(ch.sample_rate()).ok_or_else(|| {
+            anyhow::anyhow!(tr_fmt!(
+                "Kanal '{}': Abtastrate unbekannt – bitte in der Kopfzeile manuell setzen",
+                "Channel '{}': sampling rate unknown – please set it manually in the header",
+                ch.name
+            ))
+        })?;
+        anyhow::ensure!(fs.is_finite() && fs > 0.0, tr_fmt!("Ungültige Abtastrate {fs}", "Invalid sampling rate {fs}"));
         let valid = |v: &f64| v.is_finite();
         let first = ch.values.iter().position(valid).unwrap_or(ch.len());
         let last = ch.values.iter().rposition(valid).unwrap_or(0);
-        anyhow::ensure!(last > first, "Kanal '{}' enthält zu wenige gültige Werte", ch.name);
+        anyhow::ensure!(
+            last > first,
+            tr_fmt!("Kanal '{}' enthält zu wenige gültige Werte", "Channel '{}' has too few valid samples", ch.name)
+        );
         let t0 = if fs_override.is_some() {
             ch.x_at(0) + first as f64 / fs
         } else {
@@ -50,8 +57,7 @@ impl Signal {
         };
         anyhow::ensure!(
             t0.is_finite() && (t0 + (last - first) as f64 / fs).is_finite(),
-            "Kanal '{}' hat keine gültige Zeitachse",
-            ch.name
+            tr_fmt!("Kanal '{}' hat keine gültige Zeitachse", "Channel '{}' has no valid time axis", ch.name)
         );
 
         // Randlücken abschneiden, innere Lücken überbrücken statt die Zeitachse zu stauchen.
@@ -75,7 +81,7 @@ impl Signal {
             values,
             fs,
             t0,
-            processing: (filled > 0).then(|| format!("{filled} Lückenwerte linear interpoliert")),
+            processing: (filled > 0).then(|| tr_fmt!("{filled} Lückenwerte linear interpoliert", "{filled} missing samples linearly interpolated")),
         })
     }
 

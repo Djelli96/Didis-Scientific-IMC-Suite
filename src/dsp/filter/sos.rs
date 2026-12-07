@@ -39,7 +39,14 @@ pub fn sosfilt_zi(sos: &[Sos]) -> Vec<[f64; 2]> {
 pub fn sosfiltfilt(sos: &[Sos], x: &[f64]) -> anyhow::Result<Vec<f64>> {
     let n = x.len();
     let padlen = 3 * (2 * sos.len() + 1);
-    anyhow::ensure!(n > padlen, "Signal zu kurz für dieses Filter ({n} Werte, mindestens {} nötig)", padlen + 1);
+    anyhow::ensure!(
+        n > padlen,
+        tr_fmt!(
+            "Signal zu kurz für dieses Filter ({n} Werte, mindestens {} nötig)",
+            "Signal too short for this filter ({n} samples, at least {} needed)",
+            padlen + 1
+        )
+    );
     // Ungerade Fortsetzung an beiden Rändern
     let mut ext = Vec::with_capacity(n + 2 * padlen);
     for i in (1..=padlen).rev() {

@@ -9,12 +9,31 @@
 //! * [`report`]   – Berichtsmodell, Diagramm-Rendering und Exporter (PDF, DOCX, PPTX, XLSX)
 //! * [`gui`]      – egui-Oberfläche
 
+macro_rules! tr {
+    ($de:literal, $en:literal $(,)?) => {
+        match $crate::locale::Language::current() {
+            $crate::locale::Language::German => $de,
+            $crate::locale::Language::English => $en,
+        }
+    };
+}
+
+macro_rules! tr_fmt {
+    ($de:literal, $en:literal $($args:tt)*) => {
+        match $crate::locale::Language::current() {
+            $crate::locale::Language::German => format!($de $($args)*),
+            $crate::locale::Language::English => format!($en $($args)*),
+        }
+    };
+}
+
 pub mod analysis;
 pub mod data;
 pub mod demo;
 pub mod dsp;
 pub mod gui;
 pub mod io;
+mod locale;
 pub mod report;
 
 /// Name der Anwendung (Fenstertitel, Berichte, Dokumenteigenschaften).

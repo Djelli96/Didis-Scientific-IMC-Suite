@@ -95,21 +95,27 @@ pub fn harmonics(freq: &[f64], amp: &[f64], f0: f64, n: usize, tol: f64, df: f64
 
 pub fn fft_analysis(sig: &Signal, window: Window, n_harmonics: usize) -> AnalysisOutput {
     let sp = spectrum(&sig.values, sig.fs, window, n_harmonics);
-    let mut out = AnalysisOutput::new("Frequenzbereich", "FFT-Spektrum", sig.label());
+    let mut out = AnalysisOutput::new(tr!("Frequenzbereich", "Frequency domain"), tr!("FFT-Spektrum", "FFT spectrum"), sig.label());
     let u = sig.unit.as_str();
     out.tables.push(Table::key_values(
-        "Spektrum",
+        tr!("Spektrum", "Spectrum"),
         vec![
-            ("Fenster", Value::Text(window.name().into()), ""),
-            ("Frequenzauflösung Δf", sp.df.into(), "Hz"),
-            ("Dominante Frequenz", sp.dominant_freq.into(), "Hz"),
-            ("Amplitude (Spitze)", sp.dominant_amp.into(), u),
-            ("Nyquist-Frequenz", (sig.fs / 2.0).into(), "Hz"),
+            (tr!("Fenster", "Window"), Value::Text(window.name().into()), ""),
+            (tr!("Frequenzauflösung Δf", "Frequency resolution Δf"), sp.df.into(), "Hz"),
+            (tr!("Dominante Frequenz", "Dominant frequency"), sp.dominant_freq.into(), "Hz"),
+            (tr!("Amplitude (Spitze)", "Peak amplitude"), sp.dominant_amp.into(), u),
+            (tr!("Nyquist-Frequenz", "Nyquist frequency"), (sig.fs / 2.0).into(), "Hz"),
         ],
     ));
     let mut h = Table::new(
-        "Oberwellen",
-        &["Ordnung", "Soll [Hz]", "Gemessen [Hz]", "Amplitude", "Relativ zur Grundwelle [%]"],
+        tr!("Oberwellen", "Harmonics"),
+        &[
+            tr!("Ordnung", "Order"),
+            tr!("Soll [Hz]", "Expected [Hz]"),
+            tr!("Gemessen [Hz]", "Measured [Hz]"),
+            "Amplitude",
+            tr!("Relativ zur Grundwelle [%]", "Relative to fundamental [%]"),
+        ],
     );
     for hm in &sp.harmonics {
         h.push(vec![
@@ -122,8 +128,9 @@ pub fn fft_analysis(sig: &Signal, window: Window, n_harmonics: usize) -> Analysi
     }
     out.tables.push(h);
     let thd = (sp.harmonics.iter().map(|h| h.amplitude.powi(2)).sum::<f64>()).sqrt() / sp.dominant_amp * 100.0;
-    out.summary.push(format!(
+    out.summary.push(tr_fmt!(
         "Dominante Frequenz {} Hz mit Amplitude {} {u}; Klirrfaktor (THD, {} Oberwellen) {} %.",
+        "Dominant frequency {} Hz with amplitude {} {u}; total harmonic distortion (THD, {} harmonics) {}%.",
         fmt_num(sp.dominant_freq),
         fmt_num(sp.dominant_amp),
         sp.harmonics.len(),
@@ -133,8 +140,8 @@ pub fn fft_analysis(sig: &Signal, window: Window, n_harmonics: usize) -> Analysi
     let vlines = sp.harmonics.iter().map(|h| (h.measured, format!("{}.", h.order))).collect();
     out.plots.push(
         PlotSpec::xy(
-            format!("Amplitudenspektrum – {}", sig.name),
-            "Frequenz [Hz]",
+            tr_fmt!("Amplitudenspektrum – {}", "Amplitude spectrum – {}", sig.name),
+            tr!("Frequenz [Hz]", "Frequency [Hz]"),
             format!("Amplitude [{}]", sig.unit_or("–")),
             vec![Series::line("Amplitude", fx, fy)],
         )
@@ -143,7 +150,7 @@ pub fn fft_analysis(sig: &Signal, window: Window, n_harmonics: usize) -> Analysi
     out.data.push(DataBlock {
         name: format!("FFT {}", sig.name),
         columns: vec![
-            ("Frequenz [Hz]".into(), sp.freq.clone()),
+            (tr!("Frequenz [Hz]", "Frequency [Hz]").into(), sp.freq.clone()),
             (format!("Amplitude [{}]", sig.unit_or("–")), sp.amp.clone()),
         ],
         chart: true,
@@ -154,16 +161,24 @@ pub fn fft_analysis(sig: &Signal, window: Window, n_harmonics: usize) -> Analysi
 
 pub fn psd_analysis(sig: &Signal, nperseg: usize, window: Window) -> AnalysisOutput {
     let p = spectral::welch(&sig.values, sig.fs, nperseg, window);
-    let mut out = AnalysisOutput::new("Frequenzbereich", "Leistungsdichtespektrum (Welch)", sig.label());
+    let mut out = AnalysisOutput::new(
+        tr!("Frequenzbereich", "Frequency domain"),
+        tr!("Leistungsdichtespektrum (Welch)", "Power spectral density (Welch)"),
+        sig.label(),
+    );
     let df = if p.freq.len() > 1 { p.freq[1] - p.freq[0] } else { 0.0 };
     let total: f64 = p.psd.iter().sum::<f64>() * df;
     let u = sig.unit_or("–");
     out.tables.push(Table::key_values(
         "PSD",
         vec![
-            ("Segmentlänge", p.nperseg.into(), "Werte"),
-            ("Frequenzauflösung Δf", df.into(), "Hz"),
-            ("Gesamt-RMS aus PSD (ohne DC)", total.sqrt().into(), u.as_str()),
+            (tr!("Segmentlänge", "Segment length"), p.nperseg.into(), tr!("Werte", "Samples")),
+            (tr!("Frequenzauflösung Δf", "Frequency resolution Δf"), df.into(), "Hz"),
+            (
+                tr!("Gesamt-RMS aus PSD (ohne DC)", "Total RMS from PSD (excluding DC)"),
+                total.sqrt().into(),
+                u.as_str(),
+            ),
         ],
     ));
     let unit = format!("{u}²/Hz");
@@ -171,7 +186,7 @@ pub fn psd_analysis(sig: &Signal, nperseg: usize, window: Window) -> AnalysisOut
     out.plots.push(
         PlotSpec::xy(
             format!("PSD – {}", sig.name),
-            "Frequenz [Hz]",
+            tr!("Frequenz [Hz]", "Frequency [Hz]"),
             format!("PSD [{unit}]"),
             vec![Series::line("PSD", pos.iter().map(|p| p.0).collect(), pos.iter().map(|p| p.1).collect())],
         )
@@ -179,7 +194,10 @@ pub fn psd_analysis(sig: &Signal, nperseg: usize, window: Window) -> AnalysisOut
     );
     out.data.push(DataBlock {
         name: format!("PSD {}", sig.name),
-        columns: vec![("Frequenz [Hz]".into(), p.freq.clone()), (format!("PSD [{unit}]"), p.psd.clone())],
+        columns: vec![
+            (tr!("Frequenz [Hz]", "Frequency [Hz]").into(), p.freq.clone()),
+            (format!("PSD [{unit}]"), p.psd.clone()),
+        ],
         chart: true,
         log_y: true,
     });
@@ -193,8 +211,15 @@ pub fn band_power(sig: &Signal, edges: &[f64]) -> AnalysisOutput {
     let p = spectral::welch(&sig.values, sig.fs, 4096, Window::Hann);
     let df = if p.freq.len() > 1 { p.freq[1] - p.freq[0] } else { 1.0 };
     let total: f64 = p.psd.iter().skip(1).sum::<f64>() * df;
-    let mut out = AnalysisOutput::new("Frequenzbereich", "Leistung in Frequenzbändern", sig.label());
-    let mut t = Table::new("Frequenzbänder", &["Band", "RMS", "Leistungsanteil [%]"]);
+    let mut out = AnalysisOutput::new(
+        tr!("Frequenzbereich", "Frequency domain"),
+        tr!("Leistung in Frequenzbändern", "Power by frequency band"),
+        sig.label(),
+    );
+    let mut t = Table::new(
+        tr!("Frequenzbänder", "Frequency bands"),
+        &["Band", "RMS", tr!("Leistungsanteil [%]", "Power share [%]")],
+    );
     let nyquist = sig.fs / 2.0;
     let mut e: Vec<f64> = edges.iter().copied().filter(|f| *f > 0.0 && *f < nyquist).collect();
     e.sort_by(f64::total_cmp);
@@ -219,10 +244,10 @@ pub fn band_power(sig: &Signal, edges: &[f64]) -> AnalysisOutput {
     out.tables.push(t);
     let x: Vec<f64> = (0..shares.len()).map(|i| i as f64).collect();
     out.plots.push(PlotSpec::xy(
-        format!("Leistungsanteile – {} ({})", sig.name, labels.join(" | ")),
-        "Band-Nr.",
-        "Anteil [%]",
-        vec![Series::line("Anteil", x, shares).with_style(SeriesStyle::Bars)],
+        tr_fmt!("Leistungsanteile – {} ({})", "Power shares – {} ({})", sig.name, labels.join(" | ")),
+        tr!("Band-Nr.", "Band number"),
+        tr!("Anteil [%]", "Share [%]"),
+        vec![Series::line(tr!("Anteil", "Share"), x, shares).with_style(SeriesStyle::Bars)],
     ));
     out
 }
@@ -233,21 +258,31 @@ pub fn octave_spectrum(sig: &Signal, fraction: usize) -> AnalysisOutput {
     let p = spectral::welch(&sig.values, sig.fs, nper, Window::Hann);
     let bands = spectral::fractional_octave_bands(&p, fraction, 1.0, sig.fs / 2.56);
     let name = if fraction == 3 {
-        "Terzspektrum".to_string()
+        tr!("Terzspektrum", "One-third-octave spectrum").to_string()
     } else {
-        format!("1/{fraction}-Oktavspektrum")
+        tr_fmt!("1/{fraction}-Oktavspektrum", "1/{fraction}-octave spectrum")
     };
-    let mut out = AnalysisOutput::new("Frequenzbereich", name.clone(), sig.label());
+    let mut out = AnalysisOutput::new(tr!("Frequenzbereich", "Frequency domain"), name.clone(), sig.label());
     let u = sig.unit_or("–");
-    let mut t = Table::new("Bänder", &["Mittenfrequenz [Hz]", "RMS", "Pegel [dB re 1]"]);
+    let mut t = Table::new(
+        tr!("Bänder", "Bands"),
+        &[
+            tr!("Mittenfrequenz [Hz]", "Center frequency [Hz]"),
+            "RMS",
+            tr!("Pegel [dB re 1]", "Level [dB re 1]"),
+        ],
+    );
     for (fm, rms) in &bands {
         t.push(vec![(*fm).into(), (*rms).into(), (20.0 * rms.max(1e-300).log10()).into()]);
     }
-    out.tables.push(t.with_note(format!("RMS in {u}; Bänder nach IEC 61260 (Basis 10).")));
+    out.tables.push(t.with_note(tr_fmt!(
+        "RMS in {u}; Bänder nach IEC 61260 (Basis 10).",
+        "RMS in {u}; bands according to IEC 61260 (base 10)."
+    )));
     out.plots.push(
         PlotSpec::xy(
             format!("{name} – {}", sig.name),
-            "Mittenfrequenz [Hz]",
+            tr!("Mittenfrequenz [Hz]", "Center frequency [Hz]"),
             format!("RMS [{u}]"),
             vec![Series::line("RMS", bands.iter().map(|b| b.0).collect(), bands.iter().map(|b| b.1).collect()).with_style(SeriesStyle::Stems)],
         )
@@ -260,6 +295,31 @@ pub fn octave_spectrum(sig: &Signal, fraction: usize) -> AnalysisOutput {
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    fn fft_output_uses_english_labels_and_summary() {
+        std::thread::spawn(|| {
+            crate::locale::Language::English.set();
+            let sig = Signal {
+                name: "Signal".into(),
+                unit: "V".into(),
+                values: (0..256).map(|i| (2.0 * PI * i as f64 / 16.0).sin()).collect(),
+                fs: 256.0,
+                t0: 0.0,
+                processing: None,
+            };
+            let output = fft_analysis(&sig, Window::Hann, 1);
+            assert_eq!(output.section, "Frequency domain");
+            assert_eq!(output.title, "FFT spectrum");
+            assert_eq!(output.tables[0].rows[2][0], Value::Text("Dominant frequency".into()));
+            assert_eq!(output.tables[1].title, "Harmonics");
+            assert!(output.summary[0].starts_with("Dominant frequency"));
+            assert_eq!(output.plots[0].title(), "Amplitude spectrum – Signal");
+            assert_eq!(output.data[0].columns[0].0, "Frequency [Hz]");
+        })
+        .join()
+        .unwrap();
+    }
 
     #[test]
     fn band_power_partitions_all_non_dc_bins_including_nyquist() {

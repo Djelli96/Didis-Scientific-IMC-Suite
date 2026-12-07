@@ -80,7 +80,7 @@ fn e<E: std::fmt::Debug>(err: E) -> anyhow::Error {
 /// Rendert ein Diagramm als PNG-Datei im Speicher.
 pub fn render_png(spec: &PlotSpec, w: u32, h: u32) -> Result<Vec<u8>> {
     let rgb = render_rgb(spec, w, h)?;
-    let img = image::RgbImage::from_raw(w, h, rgb).ok_or_else(|| anyhow!("Bildpuffer ungültig"))?;
+    let img = image::RgbImage::from_raw(w, h, rgb).ok_or_else(|| anyhow!(tr!("Bildpuffer ungültig", "Invalid image buffer")))?;
     let mut png = Vec::new();
     img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)?;
     Ok(png)
@@ -369,8 +369,12 @@ fn draw_xy(
 }
 
 fn empty(root: &Area, title: &str) -> Result<()> {
-    root.draw(&Text::new(format!("{title}: keine darstellbaren Daten"), (40, 40), (FONT, 22).into_font()))
-        .map_err(e)?;
+    root.draw(&Text::new(
+        tr_fmt!("{title}: keine darstellbaren Daten", "{title}: no data to display"),
+        (40, 40),
+        (FONT, 22).into_font(),
+    ))
+    .map_err(e)?;
     Ok(())
 }
 

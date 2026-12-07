@@ -198,12 +198,12 @@ impl NumberFormat {
             6 => "int32",
             7 => "float32",
             8 => "float64",
-            9 => "imc transitional (nicht unterstützt)",
-            10 => "Zeitstempel ASCII (nicht unterstützt)",
+            9 => tr!("imc transitional (nicht unterstützt)", "imc transitional (unsupported)"),
+            10 => tr!("Zeitstempel ASCII (nicht unterstützt)", "ASCII timestamp (unsupported)"),
             11 => "2-Byte digital",
-            12 => "uint64 (nicht unterstützt)",
+            12 => tr!("uint64 (nicht unterstützt)", "uint64 (unsupported)"),
             13 => "uint48",
-            14 => "int64 (nicht unterstützt)",
+            14 => tr!("int64 (nicht unterstützt)", "int64 (unsupported)"),
             _ => "unbekannt",
         }
     }

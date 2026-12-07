@@ -37,7 +37,7 @@ pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
     // Datenbeginn: mehrere numerische Zeilen in Folge. Leere Messzeilen unterbrechen sie nicht.
     let data_start = (0..grid.len())
         .find(|&r| is_numeric_row(&grid[r]) && grid[r..].iter().filter(|row| !is_empty_row(row)).take(5).all(is_numeric_row))
-        .ok_or_else(|| anyhow::anyhow!("Kein numerischer Datenbereich gefunden"))?;
+        .ok_or_else(|| anyhow::anyhow!(tr!("Kein numerischer Datenbereich gefunden", "No numeric data range found")))?;
 
     // Spaltenanzahl = häufigste Anzahl numerischer Zellen im Datenbereich
     let width = {
@@ -48,7 +48,7 @@ pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
         }
         counts.into_iter().max_by_key(|&(w, c)| (c, w)).map(|(w, _)| w).unwrap_or(0)
     };
-    anyhow::ensure!(width > 0, "Keine Spalten erkannt");
+    anyhow::ensure!(width > 0, tr!("Keine Spalten erkannt", "No columns detected"));
     // Eine selten belegte letzte Messspalte gehört ebenfalls zur Tabelle. Einzelne Zahlen
     // hinter dem Datenraster (z. B. ein Wert in einer Fußnote) verbreitern es dagegen nicht.
     let width = grid[data_start..]
@@ -77,7 +77,7 @@ pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
     for c in 0..width {
         let raw = header_row.and_then(|r| grid[r].get(c)).map(|c| c.text()).unwrap_or_default();
         let raw = raw.trim().to_string();
-        let name = if raw.is_empty() { format!("Spalte {}", c + 1) } else { raw };
+        let name = if raw.is_empty() { tr_fmt!("Spalte {}", "Column {}", c + 1) } else { raw };
         let mut unit = unit_row
             .and_then(|r| grid[r].get(c))
             .map(|c| c.text().trim().trim_matches(|ch| matches!(ch, '[' | ']' | '(' | ')' | '"')).trim().to_string())
@@ -127,11 +127,20 @@ pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
             t.units.push(units[i].clone());
             t.columns.push(std::mem::take(&mut columns[i]));
         } else {
-            notes.push(format!("Spalte '{}' enthält keine Zahlen und wurde ausgelassen.", headers[i]));
+            notes.push(tr_fmt!(
+                "Spalte '{}' enthält keine Zahlen und wurde ausgelassen.",
+                "Column '{}' has no numeric data and was skipped.",
+                headers[i]
+            ));
         }
     }
     if data_start > 0 {
-        notes.push(format!("{} Kopfzeile(n) erkannt, Daten ab Zeile {}.", data_start, data_start + 1));
+        notes.push(tr_fmt!(
+            "{} Kopfzeile(n) erkannt, Daten ab Zeile {}.",
+            "Detected {} header row(s); data starts at row {}.",
+            data_start,
+            data_start + 1
+        ));
     }
     t.notes = notes;
     Ok(t)

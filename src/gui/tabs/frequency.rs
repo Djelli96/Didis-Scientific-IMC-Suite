@@ -17,24 +17,43 @@ fn parse_edges(s: &str) -> anyhow::Result<Vec<f64>> {
         let x: f64 = part
             .replace(',', ".")
             .parse()
-            .map_err(|_| anyhow::anyhow!("Bandgrenze „{part}“ ist keine Zahl"))?;
-        anyhow::ensure!(x.is_finite() && x >= 0.0, "Bandgrenze „{part}“ muss endlich und nicht negativ sein");
+            .map_err(|_| anyhow::anyhow!(tr_fmt!("Bandgrenze „{part}“ ist keine Zahl", "Band edge “{part}” is not a number")))?;
+        anyhow::ensure!(
+            x.is_finite() && x >= 0.0,
+            "{}",
+            tr_fmt!(
+                "Bandgrenze „{part}“ muss endlich und nicht negativ sein",
+                "Band edge “{part}” must be finite and nonnegative"
+            )
+        );
         v.push(x);
     }
-    anyhow::ensure!(v.len() >= 2, "Mindestens zwei Bandgrenzen angeben, getrennt durch Semikolon");
-    anyhow::ensure!(v.windows(2).all(|w| w[1] > w[0]), "Bandgrenzen müssen aufsteigend sein");
+    anyhow::ensure!(
+        v.len() >= 2,
+        tr!(
+            "Mindestens zwei Bandgrenzen angeben, getrennt durch Semikolon",
+            "Enter at least two band edges separated by semicolons"
+        )
+    );
+    anyhow::ensure!(
+        v.windows(2).all(|w| w[1] > w[0]),
+        tr!("Bandgrenzen müssen aufsteigend sein", "Band edges must be in ascending order")
+    );
     Ok(v)
 }
 
 pub fn params(ui: &mut egui::Ui, app: &mut App) {
     ui.horizontal_wrapped(|ui| {
-        section(ui, "Spektrum");
-        combo(ui, "fft-window", "Fenster", &mut app.state.p.window, &Window::ALL, Window::name);
-        int(ui, "Harmonische", &mut app.state.p.n_harmonics, 0..=50);
+        section(ui, tr!("Spektrum", "Spectrum"));
+        combo(ui, "fft-window", tr!("Fenster", "Window"), &mut app.state.p.window, &Window::ALL, Window::name);
+        int(ui, tr!("Harmonische", "Harmonics"), &mut app.state.p.n_harmonics, 0..=50);
         if run_tip(
             ui,
-            "FFT-Amplitudenspektrum",
-            "Einseitiges Amplitudenspektrum (Spitzenwert) mit Grundfrequenz und Harmonischen.\nFlatTop für genaue Amplituden, Hann für gute Frequenzauflösung.",
+            tr!("FFT-Amplitudenspektrum", "FFT amplitude spectrum"),
+            tr!(
+                "Einseitiges Amplitudenspektrum (Spitzenwert) mit Grundfrequenz und Harmonischen.\nFlatTop für genaue Amplituden, Hann für gute Frequenzauflösung.",
+                "Single-sided peak amplitude spectrum with the fundamental and its harmonics.\nUse FlatTop for accurate amplitudes or Hann for better frequency resolution.",
+            ),
         ) {
             let (w, n) = (app.state.p.window, app.state.p.n_harmonics);
             if let Some(s) = primary(app) {
@@ -43,28 +62,46 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         }
     });
     ui.horizontal_wrapped(|ui| {
-        section(ui, "Leistungsdichte");
-        ui.label("Segmentlänge");
+        section(ui, tr!("Leistungsdichte", "Power spectral density"));
+        ui.label(tr!("Segmentlänge", "Segment length"));
         let cur = app.state.p.nperseg;
         egui::ComboBox::from_id_salt("nperseg").selected_text(cur.to_string()).show_ui(ui, |ui| {
             for n in SEGMENTS {
                 ui.selectable_value(&mut app.state.p.nperseg, n, n.to_string());
             }
         });
-        num(ui, "Überlappung", &mut app.state.p.overlap_pct, 0.0..=95.0, 1.0, "%");
-        if run_tip(ui, "PSD (Welch)", "Leistungsdichtespektrum in Einheit²/Hz, gemittelt über Segmente") {
+        num(ui, tr!("Überlappung", "Overlap"), &mut app.state.p.overlap_pct, 0.0..=95.0, 1.0, "%");
+        if run_tip(
+            ui,
+            "PSD (Welch)",
+            tr!(
+                "Leistungsdichtespektrum in Einheit²/Hz, gemittelt über Segmente",
+                "Power spectral density in unit²/Hz, averaged across segments"
+            ),
+        ) {
             let (n, w) = (app.state.p.nperseg, app.state.p.window);
             if let Some(s) = primary(app) {
                 app.analyze("PSD", move || Ok(vec![frequency::psd_analysis(&s, n, w)]));
             }
         }
-        if run_tip(ui, "Spektrogramm", "Frequenzinhalt über der Zeit (Farbskala in dB)") {
+        if run_tip(
+            ui,
+            tr!("Spektrogramm", "Spectrogram"),
+            tr!(
+                "Frequenzinhalt über der Zeit (Farbskala in dB)",
+                "Frequency content over time (color scale in dB)"
+            ),
+        ) {
             let (n, o) = (app.state.p.nperseg, app.state.p.overlap_pct);
             if let Some(s) = primary(app) {
-                app.analyze("Spektrogramm", move || Ok(vec![timefreq::spectrogram(&s, n, o)]));
+                app.analyze(tr!("Spektrogramm", "Spectrogram"), move || Ok(vec![timefreq::spectrogram(&s, n, o)]));
             }
         }
-        if run_tip(ui, "STFT", "Kurzzeit-Fourier-Transformation (Betrag)") {
+        if run_tip(
+            ui,
+            "STFT",
+            tr!("Kurzzeit-Fourier-Transformation (Betrag)", "Short-time Fourier transform (magnitude)"),
+        ) {
             let n = app.state.p.nperseg;
             if let Some(s) = primary(app) {
                 app.analyze("STFT", move || Ok(vec![timefreq::stft(&s, n)]));
@@ -72,56 +109,83 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         }
     });
     ui.horizontal_wrapped(|ui| {
-        section(ui, "Bänder");
-        ui.label("Bandgrenzen");
+        section(ui, tr!("Bänder", "Bands"));
+        ui.label(tr!("Bandgrenzen", "Band edges"));
         ui.add(egui::TextEdit::singleline(&mut app.state.p.band_edges).desired_width(180.0))
-            .on_hover_text("In Hz, getrennt durch Semikolon, z. B. 0; 10; 100; 1000");
+            .on_hover_text(tr!(
+                "In Hz, getrennt durch Semikolon, z. B. 0; 10; 100; 1000",
+                "In Hz, separated by semicolons, e.g. 0; 10; 100; 1000"
+            ));
         ui.label("Hz");
-        if run_tip(ui, "Bandleistung", "Anteil der Signalleistung je Frequenzband") {
+        if run_tip(
+            ui,
+            tr!("Bandleistung", "Band power"),
+            tr!(
+                "Anteil der Signalleistung je Frequenzband",
+                "Share of total signal power in each frequency band"
+            ),
+        ) {
             match parse_edges(&app.state.p.band_edges) {
                 Ok(edges) => {
                     if let Some(s) = primary(app) {
-                        app.analyze("Bandleistung", move || Ok(vec![frequency::band_power(&s, &edges)]));
+                        app.analyze(tr!("Bandleistung", "Band power"), move || Ok(vec![frequency::band_power(&s, &edges)]));
                     }
                 }
                 Err(e) => log_err(app, e),
             }
         }
         ui.separator();
-        ui.label("Bandbreite");
+        ui.label(tr!("Bandbreite", "Bandwidth"));
         let f = app.state.p.octave_fraction;
         egui::ComboBox::from_id_salt("octave")
-            .selected_text(if f == 1 { "Oktave".to_string() } else { format!("1/{f} Oktave") })
+            .selected_text(if f == 1 {
+                tr!("Oktave", "Octave").to_string()
+            } else {
+                tr_fmt!("1/{f} Oktave", "1/{f} octave")
+            })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut app.state.p.octave_fraction, 1, "Oktave");
-                ui.selectable_value(&mut app.state.p.octave_fraction, 3, "1/3 Oktave (Terz)");
-                ui.selectable_value(&mut app.state.p.octave_fraction, 6, "1/6 Oktave");
-                ui.selectable_value(&mut app.state.p.octave_fraction, 12, "1/12 Oktave");
+                ui.selectable_value(&mut app.state.p.octave_fraction, 1, tr!("Oktave", "Octave"));
+                ui.selectable_value(&mut app.state.p.octave_fraction, 3, tr!("1/3 Oktave (Terz)", "1/3 octave"));
+                ui.selectable_value(&mut app.state.p.octave_fraction, 6, tr!("1/6 Oktave", "1/6 octave"));
+                ui.selectable_value(&mut app.state.p.octave_fraction, 12, tr!("1/12 Oktave", "1/12 octave"));
             });
         if run_tip(
             ui,
-            "Oktav-/Terzspektrum",
-            "Pegel in genormten relativen Bandbreiten (Mittenfrequenzen nach IEC 61260)",
+            tr!("Oktav-/Terzspektrum", "Fractional-octave spectrum"),
+            tr!(
+                "Pegel in genormten relativen Bandbreiten (Mittenfrequenzen nach IEC 61260)",
+                "Levels in standardized proportional bands (center frequencies per IEC 61260)"
+            ),
         ) {
             let f = app.state.p.octave_fraction;
             if let Some(s) = primary(app) {
-                app.analyze("Oktavspektrum", move || Ok(vec![frequency::octave_spectrum(&s, f)]));
+                app.analyze(tr!("Oktavspektrum", "Octave spectrum"), move || Ok(vec![frequency::octave_spectrum(&s, f)]));
             }
         }
     });
     ui.horizontal_wrapped(|ui| {
-        section(ui, "Zeit-Frequenz");
-        int(ui, "Wasserfall-Linien", &mut app.state.p.waterfall_lines, 5..=200);
-        if run_tip(ui, "Wasserfall", "Spektren in gleichmäßigen Zeitabständen übereinander") {
+        section(ui, tr!("Zeit-Frequenz", "Time–frequency"));
+        int(ui, tr!("Wasserfall-Linien", "Waterfall traces"), &mut app.state.p.waterfall_lines, 5..=200);
+        if run_tip(
+            ui,
+            tr!("Wasserfall", "Waterfall"),
+            tr!(
+                "Spektren in gleichmäßigen Zeitabständen übereinander",
+                "Stacked spectra at evenly spaced time intervals"
+            ),
+        ) {
             let (n, l) = (app.state.p.nperseg, app.state.p.waterfall_lines);
             if let Some(s) = primary(app) {
-                app.analyze("Wasserfall", move || Ok(vec![timefreq::waterfall(&s, n, l)]));
+                app.analyze(tr!("Wasserfall", "Waterfall"), move || Ok(vec![timefreq::waterfall(&s, n, l)]));
             }
         }
         if run_tip(
             ui,
             "Wavelet (CWT)",
-            "Kontinuierliche Wavelet-Transformation (Morlet) – gut für kurze, transiente Ereignisse",
+            tr!(
+                "Kontinuierliche Wavelet-Transformation (Morlet) – gut für kurze, transiente Ereignisse",
+                "Continuous Morlet wavelet transform for short, transient events"
+            ),
         ) && let Some(s) = primary(app)
         {
             app.analyze("Wavelet", move || Ok(vec![timefreq::wavelet(&s)]));

@@ -38,16 +38,16 @@ impl FilterKind {
 
     pub fn name(self) -> &'static str {
         match self {
-            FilterKind::ButterLowpass => "Butterworth Tiefpass",
-            FilterKind::ButterHighpass => "Butterworth Hochpass",
-            FilterKind::ButterBandpass => "Butterworth Bandpass",
-            FilterKind::ButterBandstop => "Butterworth Bandsperre (z. B. 50 Hz)",
-            FilterKind::ChebyLowpass => "Tschebyscheff I Tiefpass",
-            FilterKind::ChebyHighpass => "Tschebyscheff I Hochpass",
-            FilterKind::ChebyBandpass => "Tschebyscheff I Bandpass",
+            FilterKind::ButterLowpass => tr!("Butterworth Tiefpass", "Butterworth low-pass"),
+            FilterKind::ButterHighpass => tr!("Butterworth Hochpass", "Butterworth high-pass"),
+            FilterKind::ButterBandpass => tr!("Butterworth Bandpass", "Butterworth band-pass"),
+            FilterKind::ButterBandstop => tr!("Butterworth Bandsperre (z. B. 50 Hz)", "Butterworth band-stop (e.g. 50 Hz)"),
+            FilterKind::ChebyLowpass => tr!("Tschebyscheff I Tiefpass", "Chebyshev I low-pass"),
+            FilterKind::ChebyHighpass => tr!("Tschebyscheff I Hochpass", "Chebyshev I high-pass"),
+            FilterKind::ChebyBandpass => tr!("Tschebyscheff I Bandpass", "Chebyshev I band-pass"),
             FilterKind::Median => "Median",
             FilterKind::SavitzkyGolay => "Savitzky-Golay",
-            FilterKind::MovingAverage => "Gleitender Mittelwert",
+            FilterKind::MovingAverage => tr!("Gleitender Mittelwert", "Moving average"),
         }
     }
 
@@ -94,10 +94,15 @@ impl FilterSpec {
     pub fn describe(&self) -> String {
         match self.kind {
             FilterKind::Median => format!("Median, Kernel {}", self.order),
-            FilterKind::SavitzkyGolay => format!("Savitzky-Golay, Fenster {}, Polynom {}", self.order, self.poly),
-            FilterKind::MovingAverage => format!("Gleitender Mittelwert über {} Werte", self.order),
-            k if k.needs_second_freq() => format!("{}, {}–{} Hz, Ordnung {}", k.name(), self.f1, self.f2, self.order),
-            k => format!("{}, {} Hz, Ordnung {}", k.name(), self.f1, self.order),
+            FilterKind::SavitzkyGolay => tr_fmt!(
+                "Savitzky-Golay, Fenster {}, Polynom {}",
+                "Savitzky–Golay, window {}, polynomial order {}",
+                self.order,
+                self.poly
+            ),
+            FilterKind::MovingAverage => tr_fmt!("Gleitender Mittelwert über {} Werte", "Moving average over {} samples", self.order),
+            k if k.needs_second_freq() => tr_fmt!("{}, {}–{} Hz, Ordnung {}", "{}, {}–{} Hz, order {}", k.name(), self.f1, self.f2, self.order),
+            k => tr_fmt!("{}, {} Hz, Ordnung {}", "{}, {} Hz, order {}", k.name(), self.f1, self.order),
         }
     }
 

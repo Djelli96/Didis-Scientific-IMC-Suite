@@ -230,12 +230,18 @@ fn zpk2sos(f: Zpk) -> Vec<Sos> {
 
 /// Entwirft ein digitales Filter. Frequenzen in Hz, `fs` Abtastrate in Hz.
 pub fn design(order: usize, proto: Prototype, band: Band, fs: f64) -> Result<Vec<Sos>> {
-    ensure!((1..=20).contains(&order), "Filterordnung muss zwischen 1 und 20 liegen");
-    ensure!(fs > 0.0, "Abtastrate muss > 0 sein");
+    ensure!(
+        (1..=20).contains(&order),
+        tr!("Filterordnung muss zwischen 1 und 20 liegen", "Filter order must be between 1 and 20")
+    );
+    ensure!(fs > 0.0, tr!("Abtastrate muss > 0 sein", "Sampling rate must be > 0"));
     let nyq = fs / 2.0;
     let check = |f: f64, name: &str| -> Result<()> {
         if !(f > 0.0 && f < nyq) {
-            bail!("{name} = {f} Hz muss zwischen 0 und der Nyquist-Frequenz {nyq} Hz liegen");
+            bail!(tr_fmt!(
+                "{name} = {f} Hz muss zwischen 0 und der Nyquist-Frequenz {nyq} Hz liegen",
+                "{name} = {f} Hz must be between 0 and the Nyquist frequency {nyq} Hz"
+            ));
         }
         Ok(())
     };
@@ -245,17 +251,23 @@ pub fn design(order: usize, proto: Prototype, band: Band, fs: f64) -> Result<Vec
     let proto_zpk = prototype(order, proto);
     let analog = match band {
         Band::Lowpass(fc) => {
-            check(fc, "Grenzfrequenz")?;
+            check(fc, tr!("Grenzfrequenz", "Cutoff frequency"))?;
             lp2lp(proto_zpk, warp(fc))
         }
         Band::Highpass(fc) => {
-            check(fc, "Grenzfrequenz")?;
+            check(fc, tr!("Grenzfrequenz", "Cutoff frequency"))?;
             lp2hp(proto_zpk, warp(fc))
         }
         Band::Bandpass(f1, f2) | Band::Bandstop(f1, f2) => {
-            check(f1, "Untere Grenzfrequenz")?;
-            check(f2, "Obere Grenzfrequenz")?;
-            ensure!(f1 < f2, "Untere Grenzfrequenz muss kleiner als die obere sein");
+            check(f1, tr!("Untere Grenzfrequenz", "Lower cutoff frequency"))?;
+            check(f2, tr!("Obere Grenzfrequenz", "Upper cutoff frequency"))?;
+            ensure!(
+                f1 < f2,
+                tr!(
+                    "Untere Grenzfrequenz muss kleiner als die obere sein",
+                    "Lower cutoff frequency must be below upper cutoff frequency"
+                )
+            );
             let (w1, w2) = (warp(f1), warp(f2));
             let wo = (w1 * w2).sqrt();
             if matches!(band, Band::Bandpass(..)) {

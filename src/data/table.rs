@@ -67,7 +67,10 @@ impl RawTable {
     }
 
     pub fn to_dataset(&self, cfg: &TableConfig) -> anyhow::Result<Dataset> {
-        anyhow::ensure!(!self.columns.is_empty(), "Die Tabelle enthält keine numerischen Spalten");
+        anyhow::ensure!(
+            !self.columns.is_empty(),
+            tr!("Die Tabelle enthält keine numerischen Spalten", "The table has no numeric columns")
+        );
         let mut ds = Dataset {
             source: self.source.clone(),
             format: self.format.clone(),
@@ -77,19 +80,25 @@ impl RawTable {
 
         let time: Option<Vec<f64>> = match cfg.time_column {
             Some(i) => {
-                anyhow::ensure!(i < self.columns.len(), "Ungültige Zeit-Spalte");
-                anyhow::ensure!(cfg.time_unit_seconds.is_finite() && cfg.time_unit_seconds > 0.0, "Ungültige Zeiteinheit");
+                anyhow::ensure!(i < self.columns.len(), tr!("Ungültige Zeit-Spalte", "Invalid time column"));
+                anyhow::ensure!(
+                    cfg.time_unit_seconds.is_finite() && cfg.time_unit_seconds > 0.0,
+                    tr!("Ungültige Zeiteinheit", "Invalid time unit")
+                );
                 let time: Vec<f64> = self.columns[i].iter().map(|v| v * cfg.time_unit_seconds).collect();
                 anyhow::ensure!(
                     is_strictly_increasing(&time),
-                    "Die Zeit-Spalte muss mindestens zwei gültige, streng steigende Zeitwerte enthalten"
+                    tr!(
+                        "Die Zeit-Spalte muss mindestens zwei gültige, streng steigende Zeitwerte enthalten",
+                        "The time column must contain at least two valid, strictly increasing timestamps"
+                    )
                 );
                 Some(time)
             }
             None => {
                 anyhow::ensure!(
                     cfg.fallback_rate.is_finite() && cfg.fallback_rate > 0.0 && cfg.fallback_rate.recip().is_finite(),
-                    "Abtastrate muss endlich und > 0 sein"
+                    tr!("Abtastrate muss endlich und > 0 sein", "Sample rate must be finite and greater than zero")
                 );
                 None
             }
@@ -133,22 +142,29 @@ impl RawTable {
                 }
             };
             if ch.sampling_irregularity() > 0.01 {
-                ds.notes.push(format!(
+                ds.notes.push(tr_fmt!(
                     "Kanal '{}': Zeitachse nicht äquidistant (max. Abweichung {:.1} %). FFT/PSD verwenden die mittlere Abtastrate.",
+                    "Channel '{}': time axis is unevenly spaced (max. deviation {:.1}%). FFT/PSD use the average sample rate.",
                     ch.name,
                     ch.sampling_irregularity() * 100.0
                 ));
             }
             ds.channels.push(ch);
         }
-        anyhow::ensure!(!ds.channels.is_empty(), "Keine auswertbaren Kanäle gefunden");
+        anyhow::ensure!(!ds.channels.is_empty(), tr!("Keine auswertbaren Kanäle gefunden", "No usable channels found"));
         if let Some(i) = cfg.time_column {
-            ds.notes.push(format!(
+            ds.notes.push(tr_fmt!(
                 "Zeitachse aus Spalte '{}' (Einheit → Sekunden mit Faktor {}).",
-                self.headers[i], cfg.time_unit_seconds
+                "Time axis from column '{}' (unit converted to seconds using factor {}).",
+                self.headers[i],
+                cfg.time_unit_seconds
             ));
         } else {
-            ds.notes.push(format!("Keine Zeit-Spalte: Abtastrate {} Hz angenommen.", cfg.fallback_rate));
+            ds.notes.push(tr_fmt!(
+                "Keine Zeit-Spalte: Abtastrate {} Hz angenommen.",
+                "No time column: assumed a sample rate of {} Hz.",
+                cfg.fallback_rate
+            ));
         }
         Ok(ds)
     }
@@ -202,10 +218,17 @@ fn fill_gaps(col: &[f64], notes: &mut Vec<String>, name: &str) -> Option<(usize,
         i += 1;
     }
     if filled > 0 {
-        notes.push(format!("Kanal '{name}': {filled} fehlende Werte linear interpoliert."));
+        notes.push(tr_fmt!(
+            "Kanal '{name}': {filled} fehlende Werte linear interpoliert.",
+            "Channel '{name}': linearly interpolated {filled} missing samples."
+        ));
     }
     if first > 0 {
-        notes.push(format!("Kanal '{name}': beginnt erst in Datenzeile {}.", first + 1));
+        notes.push(tr_fmt!(
+            "Kanal '{name}': beginnt erst in Datenzeile {}.",
+            "Channel '{name}': first valid sample is in data row {}.",
+            first + 1
+        ));
     }
     (v.len() >= 2).then_some((first, v))
 }

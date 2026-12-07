@@ -56,13 +56,19 @@ pub fn tokenize(buf: &[u8]) -> Result<(Vec<RawKey<'_>>, Vec<String>)> {
             // Unerwartetes Byte: bis zum nächsten plausiblen Key-Anfang vorspulen
             match find_next_key_start(buf, pos) {
                 Some(next) => {
-                    warnings.push(format!("Unerwartete Bytes an Position {pos}..{next} übersprungen (Datei evtl. beschädigt)"));
+                    warnings.push(tr_fmt!(
+                        "Unerwartete Bytes an Position {pos}..{next} übersprungen (Datei evtl. beschädigt)",
+                        "Unexpected bytes at {pos}..{next} skipped; the file may be damaged"
+                    ));
                     pos = next;
                     continue;
                 }
                 None => {
                     if keys.is_empty() {
-                        bail!("Keine IMC-Keys gefunden – keine gültige IMC-RAW-Datei");
+                        bail!(tr!(
+                            "Keine IMC-Keys gefunden – keine gültige IMC-RAW-Datei",
+                            "No IMC keys found; this is not a valid IMC RAW file"
+                        ));
                     }
                     warnings.push(format!("{} Bytes am Dateiende ignoriert", buf.len() - pos));
                     break;
@@ -77,18 +83,20 @@ pub fn tokenize(buf: &[u8]) -> Result<(Vec<RawKey<'_>>, Vec<String>)> {
         }
         let name = [buf[pos + 1], buf[pos + 2]];
         if buf[pos + 3] != b',' || !matches!(name[0], b'C' | b'N') || !name[1].is_ascii_alphabetic() {
-            bail!("Ungültiger Key-Kopf an Position {pos}");
+            bail!(tr_fmt!("Ungültiger Key-Kopf an Position {pos}", "Invalid key header at position {pos}"));
         }
         let mut p = pos + 4;
         let version = read_int(buf, &mut p)
             .and_then(|version| Ok(u32::try_from(version)?))
             .map_err(|e| anyhow::anyhow!("Key {} @ {offset}: Version: {e}", show(&name)))?;
-        let length = read_int(buf, &mut p).map_err(|e| anyhow::anyhow!("Key {} @ {offset}: Länge: {e}", show(&name)))?;
+        let length = read_int(buf, &mut p)
+            .map_err(|e| anyhow::anyhow!("{}", tr_fmt!("Key {} @ {offset}: Länge: {e}", "Key {} @ {offset}: length: {e}", show(&name))))?;
         let content_offset = p;
         let available = buf.len() - content_offset;
         if length > available as u64 {
-            warnings.push(format!(
+            warnings.push(tr_fmt!(
                 "Key {} @ {offset}: Länge {length} überschreitet das Dateiende – Datei unvollständig, gekürzt.",
+                "Key {} @ {offset}: length {length} exceeds the end of the file; the truncated key was shortened.",
                 show(&name)
             ));
         }

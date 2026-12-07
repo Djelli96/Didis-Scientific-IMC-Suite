@@ -49,15 +49,15 @@ impl Tab {
 
     pub fn name(self) -> &'static str {
         match self {
-            Tab::Data => "📂 Daten",
-            Tab::Time => "📈 Zeitbereich",
-            Tab::Frequency => "〰 Frequenz",
-            Tab::Filter => "🔧 Filter & Qualität",
-            Tab::Correlation => "🔗 Korrelation",
-            Tab::Vibration => "⚙ Schwingung",
-            Tab::Electrical => "⚡ Strom & Spannung",
-            Tab::Mechanics => "🏗 Mechanik & Ereignisse",
-            Tab::Report => "📄 Bericht",
+            Tab::Data => tr!("📂 Daten", "📂 Data"),
+            Tab::Time => tr!("📈 Zeitbereich", "📈 Time domain"),
+            Tab::Frequency => tr!("〰 Frequenz", "〰 Frequency"),
+            Tab::Filter => tr!("🔧 Filter & Qualität", "🔧 Filters & quality"),
+            Tab::Correlation => tr!("🔗 Korrelation", "🔗 Correlation"),
+            Tab::Vibration => tr!("⚙ Schwingung", "⚙ Vibration"),
+            Tab::Electrical => tr!("⚡ Strom & Spannung", "⚡ Current & voltage"),
+            Tab::Mechanics => tr!("🏗 Mechanik & Ereignisse", "🏗 Mechanics & events"),
+            Tab::Report => tr!("📄 Bericht", "📄 Report"),
         }
     }
 }
@@ -148,7 +148,7 @@ impl Default for Params {
             filter: FilterSpec::default(),
             contamination: 0.01,
             type_b: vec![uncertainty::TypeB {
-                name: "Kalibrierung Sensor".into(),
+                name: tr!("Kalibrierung Sensor", "Sensor calibration").into(),
                 half_width: 0.0,
                 distribution: uncertainty::Distribution::Normal,
             }],
@@ -185,7 +185,7 @@ impl Default for Params {
             threshold_min_s: 0.0,
             step_band_pct: 2.0,
             calc_formula: String::new(),
-            calc_name: "Rechenkanal".into(),
+            calc_name: tr!("Rechenkanal", "Calculated channel").into(),
             calc_unit: String::new(),
         }
     }
@@ -228,8 +228,8 @@ impl Default for AppState {
             result_generation: 0,
             report: vec![],
             meta: ReportMeta {
-                title: "Messbericht".into(),
-                date: chrono::Local::now().format("%d.%m.%Y").to_string(),
+                title: tr!("Messbericht", "Measurement report").into(),
+                date: chrono::Local::now().format(tr!("%d.%m.%Y", "%Y-%m-%d")).to_string(),
                 ..Default::default()
             },
             include_sources: true,
@@ -294,8 +294,11 @@ impl AppState {
     }
 
     pub fn signal(&self, idx: usize) -> Result<Signal> {
-        let d = self.active_data().ok_or_else(|| anyhow!("Keine Datei geladen"))?;
-        let ch = d.ds.channels.get(idx).ok_or_else(|| anyhow!("Kein Kanal ausgewählt"))?;
+        let d = self.active_data().ok_or_else(|| anyhow!(tr!("Keine Datei geladen", "No file loaded")))?;
+        let ch =
+            d.ds.channels
+                .get(idx)
+                .ok_or_else(|| anyhow!(tr!("Kein Kanal ausgewählt", "No channel selected")))?;
         Signal::from_channel(ch, self.fs_override())
     }
 
@@ -304,7 +307,13 @@ impl AppState {
     }
 
     pub fn secondary_signal(&self) -> Result<Signal> {
-        anyhow::ensure!(self.secondary != self.primary, "Bitte einen zweiten, anderen Kanal wählen (linke Leiste)");
+        anyhow::ensure!(
+            self.secondary != self.primary,
+            tr!(
+                "Bitte einen zweiten, anderen Kanal wählen (linke Leiste)",
+                "Select a different secondary channel in the left panel"
+            )
+        );
         self.signal(self.secondary)
     }
 

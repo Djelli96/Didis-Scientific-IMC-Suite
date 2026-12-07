@@ -20,21 +20,39 @@ pub struct ReportMeta {
 }
 
 impl ReportMeta {
+    pub(crate) fn title_or_default(&self) -> &str {
+        if self.title.trim().is_empty() {
+            tr!("Messbericht", "Measurement report")
+        } else {
+            &self.title
+        }
+    }
+
     /// Kennwerte für das Deckblatt (nur ausgefüllte Felder).
     pub fn rows(&self) -> Vec<(String, String)> {
         [
-            ("Projekt", &self.project),
-            ("Prüfling / Messobjekt", &self.test_object),
-            ("Bearbeiter", &self.author),
-            ("Firma / Abteilung", &self.company),
-            ("Datum", &self.date),
-            ("Bemerkung", &self.comment),
+            (tr!("Projekt", "Project"), &self.project),
+            (tr!("Prüfling / Messobjekt", "Test specimen / measurement object"), &self.test_object),
+            (tr!("Bearbeiter", "Author"), &self.author),
+            (tr!("Firma / Abteilung", "Company / department"), &self.company),
+            (tr!("Datum", "Date"), &self.date),
+            (tr!("Bemerkung", "Comment"), &self.comment),
         ]
         .into_iter()
         .filter(|(_, v)| !v.trim().is_empty())
         .map(|(k, v)| (k.to_string(), v.clone()))
         .collect()
     }
+}
+
+pub(crate) fn creation_stamp() -> String {
+    use crate::{APP_NAME, APP_VERSION};
+    let now = chrono::Local::now();
+    let date = now.format(tr!("%d.%m.%Y %H:%M", "%Y-%m-%d %H:%M"));
+    tr_fmt!(
+        "Erstellt mit {APP_NAME} {APP_VERSION} am {date}",
+        "Created with {APP_NAME} {APP_VERSION} on {date}"
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -120,7 +138,12 @@ pub fn truncate_table(t: &Table, max: usize) -> Table {
     }
     let mut c = t.clone();
     c.rows.truncate(max);
-    let note = format!("Gekürzt: {} von {} Zeilen dargestellt (vollständig im Excel-Export).", max, t.rows.len());
+    let note = tr_fmt!(
+        "Gekürzt: {} von {} Zeilen dargestellt (vollständig im Excel-Export).",
+        "Truncated: {} of {} rows shown (see the Excel export for all rows).",
+        max,
+        t.rows.len()
+    );
     c.note = Some(match &t.note {
         Some(n) => format!("{n} {note}"),
         None => note,
@@ -144,14 +167,27 @@ pub fn compose(data: &ReportData) -> Result<Composed> {
     };
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
     let chunk = specs.len().div_ceil(threads).max(1);
+    let language = crate::locale::Language::current();
     let rendered: Vec<Result<Vec<u8>>> = std::thread::scope(|sc| {
         let handles: Vec<_> = specs
             .chunks(chunk)
-            .map(|part| sc.spawn(move || part.iter().map(|(_, p)| plots::render_png(p, w, h)).collect::<Vec<_>>()))
+            .map(|part| {
+                sc.spawn(move || {
+                    language.set();
+                    part.iter().map(|(_, p)| plots::render_png(p, w, h)).collect::<Vec<_>>()
+                })
+            })
             .collect();
         handles
             .into_iter()
-            .flat_map(|hd| hd.join().unwrap_or_else(|_| vec![Err(anyhow::anyhow!("Diagramm-Thread abgebrochen"))]))
+            .flat_map(|hd| {
+                hd.join().unwrap_or_else(|_| {
+                    vec![Err(anyhow::anyhow!(tr!(
+                        "Diagramm-Thread abgebrochen",
+                        "Plot rendering thread stopped unexpectedly"
+                    )))]
+                })
+            })
             .collect()
     });
     let mut figures = Vec::new();
@@ -164,7 +200,7 @@ pub fn compose(data: &ReportData) -> Result<Composed> {
             png,
             width: w,
             height: h,
-            caption: format!("Abbildung {n}: {}", spec.title()),
+            caption: tr_fmt!("Abbildung {n}: {}", "Figure {n}: {}", spec.title()),
         });
     }
 
@@ -172,7 +208,7 @@ pub fn compose(data: &ReportData) -> Result<Composed> {
     let mut chapter_no = 0;
     if !data.sources.is_empty() {
         chapter_no += 1;
-        blocks.push(Block::Heading(1, format!("{chapter_no} Datengrundlage")));
+        blocks.push(Block::Heading(1, tr_fmt!("{chapter_no} Datengrundlage", "{chapter_no} Data sources")));
         for t in &data.sources {
             blocks.push(Block::Table(truncate_table(t, data.options.max_table_rows)));
         }
