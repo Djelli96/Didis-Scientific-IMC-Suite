@@ -199,3 +199,14 @@ support is limited to the layouts documented in [FORMAT_SUPPORT.md](docs/FORMAT_
 
 Use the build and conversion commands above. See the [optional Python bindings](bindings/python/README.md)
 for scripted access to the same Rust importers and exporters.
+
+
+
+
+
+## Further Notice
+
+The Code is free for anyone to use for private or commercial purposes.
+
+
+
