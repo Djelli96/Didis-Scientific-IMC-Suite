@@ -56,7 +56,7 @@ passenden Einheiten.
 
 ## Windows-Installer
 
-Den Installer für Windows x64 gibt es unter [GitHub Releases: 0.5.9](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/tag/v0.5.9).
+[Windows-x64-Installer 0.5.9 herunterladen (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.5.9/Didi-Scientific-IMC-Suite-Setup-0.5.9-x64.msi)
 Für die Installation ist kein Rust nötig.
 
 Installer selbst bauen (Windows, Rust MSVC-Toolchain und WiX 6):
@@ -105,3 +105,112 @@ Apache License 2.0 – siehe [LICENSE](LICENSE).
 
 Kein offizielles Produkt der imc Test & Measurement GmbH. imc, imc FAMOS und imc STUDIO
 sind Marken ihrer jeweiligen Inhaber.
+
+---
+
+# Didi's Scientific IMC Suite (English)
+
+A desktop application written in Rust for analyzing measurement data from imc systems.
+It reads imc RAW files directly, converts raw samples to physical values on the correct
+time axis, and generates complete test reports.
+
+## Why?
+
+Two details determine whether an analysis of imc RAW files is accurate: how raw values are
+scaled (`physical value = raw value × scale factor + offset`) and the time unit of the sampling
+interval (s, ms, µs, etc.). Ignoring either leads to incorrect amplitudes or sampling rates,
+and therefore incorrect spectra. The suite reads both from the file and consistently converts
+values to SI units.
+
+## Features
+
+**Import**
+- imc FAMOS RAW (.raw/.dat) with a dedicated parser: scaling, time units, ring buffers, and XY channels
+- CSV/TXT and Excel with a configurable time column and time unit
+- The `imc-info` command-line tool for cross-checking RAW files against imc FAMOS / imc STUDIO
+
+**Analysis**
+- Time domain and statistics: descriptive statistics, distributions, peaks, trends, envelopes, and autocorrelation
+- Frequency domain: FFT, PSD (Welch), octave and one-third-octave bands, spectrograms, STFT, wavelets, and waterfall plots
+- Signal conditioning: zero-phase filtering (output to a new channel), data quality, outlier detection, and measurement uncertainty according to the GUM
+- Correlation: Pearson, Spearman, Kendall, and cross-correlation with time lag
+- Vibration: ISO 10816/20816, integration from acceleration to velocity to displacement, envelope
+  analysis with bearing fault frequencies, order analysis using a tachometer signal, ISO 2631-1, and DIN EN 60068
+- Electrical: true RMS, harmonics and THD, active, reactive, and apparent power,
+  cos φ, ripple, and inrush current
+- Mechanical: rainflow counting (ASTM E1049) with an S–N curve and cumulative damage by Miner's rule,
+  threshold events, rotational speed from tachometer pulses, step response, and a formula-based channel calculator
+
+The application identifies the measured quantity from its unit (acceleration, velocity, displacement,
+voltage, current, power, temperature, force, pressure, strain, or rotational speed). Each analysis
+then uses the appropriate units.
+
+**Reports**
+- PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx with charts), and plain text
+- Includes a cover page, table of contents, tables, and charts
+- Microsoft Office is not required
+
+## Sample Report
+<img width="900" height="1273" alt="Sample report" src="https://github.com/user-attachments/assets/71c8024e-73ea-4cce-9330-9549fdcdbdc1" />
+
+## Suite
+<img width="1480" height="940" alt="Didi's Scientific IMC Suite screenshot" src="https://github.com/user-attachments/assets/ad2151ba-734b-4c13-8c0c-97e99de88dcc" />
+
+## Demo Downloads
+
+- [PDF](https://github.com/user-attachments/files/35957928/Demo_Bericht.pdf)
+- [Word](https://github.com/user-attachments/files/35957927/Demo_Bericht.docx)
+- [PowerPoint](https://github.com/user-attachments/files/35957922/Demo_Bericht.pptx)
+- [Excel report](https://github.com/user-attachments/files/35957924/Demo_Bericht.xlsx)
+- [Excel measurement data](https://github.com/user-attachments/files/35957926/Demo_Messdaten.xlsx)
+- [Text](https://github.com/user-attachments/files/35957923/Demo_Bericht.txt)
+
+## Windows Installer
+
+[Download the Windows x64 installer 0.5.9 (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.5.9/Didi-Scientific-IMC-Suite-Setup-0.5.9-x64.msi)
+Rust is not required to install the application.
+
+To build the installer yourself (Windows, Rust MSVC toolchain, and WiX 6):
+
+```powershell
+powershell -NoProfile -File installer/build.ps1
+```
+
+The MSI file is written to `target/installer`.
+
+## Getting Started
+
+Prerequisite for building from source: [Rust](https://rustup.rs) (stable).
+
+```sh
+cargo run --release                                   # Launch the GUI
+cargo run --release --bin imc-info -- messung.raw       # Inspect a RAW file
+cargo run --release --example demo_report -- ausgabe   # Generate a sample report in all formats
+cargo test --lib                                       # Run the tests
+```
+
+In the GUI, select “🧪 Beispieldatei” (Sample file) to generate an imc RAW demo measurement
+with rolling-element bearing, mains, strain-gauge, and temperature data. You can use it to try every tab.
+
+On Windows, the GUI uses OpenGL by default. If your graphics driver has trouble with OpenGL,
+set the environment variable `SUITE_RENDERER=wgpu` to launch the application with Wgpu instead.
+
+## Project Structure
+
+| Directory | Contents |
+|---|---|
+| `src/io` | Import: imc RAW parser, CSV/TXT, Excel |
+| `src/data` | Data model (channels, time axis in seconds, units) |
+| `src/dsp` | Signal processing: FFT, filters, window functions, Welch, STFT, CWT, Hilbert transform, integration |
+| `src/analysis` | Domain-specific analyses (one module per topic) |
+| `src/report` | Report model, charts, and PDF/DOCX/PPTX/XLSX export |
+| `src/gui` | egui interface with tabs and background jobs |
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).
+
+## Notice
+
+This is not an official product of imc Test & Measurement GmbH. imc, imc FAMOS, and imc STUDIO
+are trademarks of their respective owners.
