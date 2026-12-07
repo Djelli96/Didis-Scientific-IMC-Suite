@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Build a native amd64 Debian package; the executables are built on the host ABI.
+set -euo pipefail
+suite_repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$suite_repo"
+suite_cargo=${CARGO:-cargo}
+if [[ ${1:-} != --package-only ]]; then
+    "$suite_cargo" build --locked --release --bins
+fi
+suite_metadata=$("$suite_cargo" metadata --no-deps --locked --format-version 1)
+suite_version=$(python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="scientific_suite"))' <<< "$suite_metadata")
+suite_target=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<< "$suite_metadata")
+suite_arch=$(dpkg --print-architecture)
+[[ "$suite_arch" == amd64 ]] || { echo 'This packaging recipe currently targets amd64.' >&2; exit 1; }
+suite_stage=$(mktemp -d)
+trap 'rm -rf -- "$suite_stage"' EXIT
+suite_pkg=didis-scientific-imc-suite
+suite_doc="$suite_stage/usr/share/doc/$suite_pkg"
+install -d "$suite_stage/DEBIAN" "$suite_stage/usr/bin" "$suite_stage/usr/share/applications" "$suite_stage/usr/share/icons/hicolor/scalable/apps" "$suite_doc"
+for suite_bin in scientific_suite imc-info imc_convert; do
+    [[ -x "$suite_target/release/$suite_bin" ]] || { echo "Missing release executable: $suite_bin" >&2; exit 1; }
+    install -m755 "$suite_target/release/$suite_bin" "$suite_stage/usr/bin/$suite_bin"
+done
+ln -s scientific_suite "$suite_stage/usr/bin/scientific-suite"
+ln -s imc_convert "$suite_stage/usr/bin/imc-convert"
+install -m644 README.md LICENSE THIRD_PARTY_NOTICES.md docs/FORMAT_SUPPORT.md "$suite_doc/"
+CARGO="$suite_cargo" python3 installer/collect-licenses.py "$suite_doc/THIRD_PARTY_LICENSES.txt"
+install -m644 installer/scientific-suite.svg "$suite_stage/usr/share/icons/hicolor/scalable/apps/scientific-suite.svg"
+install -m644 installer/scientific-suite.desktop "$suite_stage/usr/share/applications/scientific-suite.desktop"
+suite_glibc=$(objdump -T "$suite_target/release/scientific_suite" "$suite_target/release/imc-info" "$suite_target/release/imc_convert" | sed -n 's/.*(GLIBC_\([0-9.]*\)).*/\1/p' | sort -V | tail -1)
+cat > "$suite_stage/DEBIAN/control" <<CONTROL
+Package: $suite_pkg
+Version: $suite_version
+Section: science
+Priority: optional
+Architecture: $suite_arch
+Maintainer: Didi Scientific IMC Suite <noreply@users.noreply.github.com>
+Depends: libc6 (>= $suite_glibc), libgcc-s1, libfontconfig1, libfreetype6, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libwayland-client0, libegl1, libgl1
+Recommends: xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-kde, zenity, fonts-dejavu-core
+Homepage: https://github.com/Djelli96/Didis-Scientific-IMC-Suite
+Description: Scientific measurement analysis and IMC2/IMC3 conversion
+ Native Rust desktop application with pulse peak markers, XY power curves,
+ signal analyses, CSV/JSON/HDF5/Parquet/FAMOS conversion and test reports.
+CONTROL
+chmod 644 "$suite_stage/DEBIAN/control"
+mkdir -p "$suite_target/installer"
+suite_output="$suite_target/installer/${suite_pkg}_${suite_version}_${suite_arch}.deb"
+dpkg-deb --root-owner-group --build "$suite_stage" "$suite_output"
+dpkg-deb --info "$suite_output"
+printf 'Package: %s\n' "$suite_output"

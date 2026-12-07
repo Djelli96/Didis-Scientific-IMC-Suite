@@ -16,9 +16,9 @@ pub const HEIGHT: u32 = 680;
 const FONT: &str = "sans-serif";
 
 const PALETTE: [RGBColor; 8] = [
-    RGBColor(31, 119, 180),
-    RGBColor(255, 127, 14),
-    RGBColor(44, 160, 44),
+    RGBColor(0, 83, 166),
+    RGBColor(211, 37, 48),
+    RGBColor(0, 128, 88),
     RGBColor(214, 39, 40),
     RGBColor(148, 103, 189),
     RGBColor(140, 86, 75),
@@ -234,7 +234,8 @@ fn draw_xy(
         .y_label_formatter(&yf)
         .label_style((FONT, 18))
         .axis_desc_style((FONT, 20))
-        .bold_line_style(RGBColor(225, 225, 225))
+        .bold_line_style(RGBColor(215, 220, 226))
+        .light_line_style(RGBColor(238, 241, 245))
         .draw()
         .map_err(e)?;
 
@@ -267,6 +268,17 @@ fn draw_xy(
                 }
             }
             SeriesStyle::Points => {
+                if pts.len() == 1 && pts[0].0.is_finite() && pts[0].1.is_finite() {
+                    let hp = if pts[0].0 > (x0 + x1) / 2.0 { HPos::Right } else { HPos::Left };
+                    let vp = if pts[0].1 > (y0 + y1) / 2.0 { VPos::Top } else { VPos::Bottom };
+                    chart
+                        .draw_series(std::iter::once(Text::new(
+                            s.name.clone(),
+                            pts[0],
+                            (FONT, 15).into_font().color(&color).pos(Pos::new(hp, vp)),
+                        )))
+                        .map_err(e)?;
+                }
                 let a = chart
                     .draw_series(
                         pts.into_iter()

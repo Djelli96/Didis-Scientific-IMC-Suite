@@ -10,7 +10,6 @@ use super::plot_view::Textures;
 use super::state::{AppState, LoadedData, LogLevel, Tab};
 use super::tabs;
 use super::worker::{Output, Worker};
-use crate::analysis::quantity;
 use crate::io::{self, Loaded};
 use crate::locale::Language;
 use crate::report::{AnalysisOutput, fmt_num};
@@ -29,8 +28,12 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         Language::from_env().set();
         let ctx = cc.egui_ctx.clone();
+        ctx.set_theme(egui::ThemePreference::Light);
         ctx.global_style_mut(|s| {
-            s.spacing.item_spacing = egui::vec2(8.0, 5.0);
+            s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+            s.visuals.panel_fill = egui::Color32::from_rgb(240, 242, 245);
+            s.visuals.selection.bg_fill = egui::Color32::from_rgb(215, 230, 249);
+            s.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(0, 70, 145));
             s.spacing.button_padding = egui::vec2(8.0, 3.0);
         });
         let mut state = AppState::default();
@@ -65,11 +68,14 @@ impl App {
             .set_title(tr!("Messdaten öffnen", "Open measurement data"))
             .add_filter(
                 tr!("Alle unterstützten", "All supported files"),
-                &["raw", "dat", "csv", "txt", "tsv", "asc", "xlsx", "xlsm", "xls", "ods"],
+                &[
+                    "raw", "dat", "csv", "txt", "tsv", "asc", "xlsx", "xlsm", "xls", "xlsb", "ods", "json", "h5", "hdf5", "hdf", "parquet",
+                ],
             )
-            .add_filter("imc-RAW", &["raw", "dat"])
+            .add_filter("imc RAW / FAMOS / IMC3", &["raw", "dat"])
+            .add_filter("HDF5 / JSON / Parquet", &["h5", "hdf5", "hdf", "json", "parquet"])
             .add_filter("Text/CSV", &["csv", "txt", "tsv", "asc"])
-            .add_filter("Excel", &["xlsx", "xlsm", "xls", "ods"])
+            .add_filter("Excel", &["xlsx", "xlsm", "xls", "xlsb", "ods"])
             .pick_files()
         {
             for p in paths {
@@ -214,37 +220,34 @@ impl App {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(APP_NAME).strong().size(17.0).color(egui::Color32::from_rgb(40, 100, 170)));
+            ui.label(RichText::new("SCIENTIFIC IMC").strong().size(17.0).color(egui::Color32::from_rgb(0, 83, 166)));
             ui.separator();
-            if ui
-                .button(tr!("📂 Öffnen …", "📂 Open …"))
-                .on_hover_text(tr!(
-                    "imc-RAW, CSV/TXT oder Excel (auch per Drag & Drop)",
-                    "imc RAW, CSV/TXT, or Excel (drag and drop also supported)"
-                ))
-                .clicked()
-            {
+            if ui.button(tr!("Datei öffnen …", "Open file …")).clicked() {
                 self.open_dialog();
             }
-            if ui
-                .button(tr!("🧪 Beispieldatei", "🧪 Sample file"))
-                .on_hover_text(tr!(
-                    "Erzeugt eine Demo-Messung (Lager, Netz, DMS, Temperatur) als imc-RAW und lädt sie",
-                    "Creates and loads demo data (bearing, mains, strain gauge, temperature) as an imc RAW file"
-                ))
-                .clicked()
-            {
-                self.load_demo();
-            }
-            ui.separator();
-            let n = self.state.report.len();
-            if ui.button(tr_fmt!("📄 Bericht ({n})", "📄 Report ({n})")).clicked() {
-                self.state.tab = Tab::Report;
-            }
+            ui.menu_button(tr!("Datei", "File"), |ui| {
+                if ui.button(tr!("Beispielmessung", "Sample measurement")).clicked() {
+                    self.load_demo();
+                    ui.close();
+                }
+                if ui.button(tr!("Bericht öffnen", "Open report")).clicked() {
+                    self.state.tab = Tab::Report;
+                    ui.close();
+                }
+                if let Some(i) = self.state.active
+                    && ui.button(tr!("Aktuelle Messung schließen", "Close current measurement")).clicked()
+                {
+                    self.state.close_file(i);
+                    ui.close();
+                }
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                egui::widgets::global_theme_preference_buttons(ui);
                 ui.weak(format!("v{APP_VERSION}"));
                 self.language_picker(ui);
+                ui.menu_button(tr!("Ansicht", "View"), |ui| {
+                    egui::widgets::global_theme_preference_buttons(ui);
+                    ui.checkbox(&mut self.state.compact_results, tr!("Tabellen einklappen", "Collapse tables"));
+                });
             });
         });
     }
@@ -321,119 +324,138 @@ impl App {
 
     fn side_panel(&mut self, ui: &mut egui::Ui) {
         let st = &mut self.state;
-        ui.heading(tr!("Dateien", "Files"));
-        if st.files.is_empty() {
-            ui.weak(tr!("Keine Datei geladen.", "No file loaded."));
-        }
-        let mut close: Option<usize> = None;
-        for (i, f) in st.files.iter().enumerate() {
-            let name =
-                f.ds.source
-                    .file_name()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| tr_fmt!("Datei {}", "File {}", i + 1));
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(st.active == Some(i), &name)
-                    .on_hover_text(f.ds.source.display().to_string())
-                    .clicked()
-                    && st.active != Some(i)
-                {
-                    st.active = Some(i);
-                    st.primary = 0;
-                    st.secondary = 1;
-                    st.checked.clear();
-                }
-                if ui.small_button("✖").on_hover_text(tr!("Datei schließen", "Close file")).clicked() {
-                    close = Some(i);
-                }
-            });
-        }
+        ui.strong(tr!("MESSUNGEN", "MEASUREMENTS"));
+        let mut close = None;
+        egui::ScrollArea::vertical().id_salt("measurement-list").max_height(140.0).show(ui, |ui| {
+            for (i, file) in st.files.iter().enumerate() {
+                let name = file.ds.source.file_name().unwrap_or_default().to_string_lossy();
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(st.active == Some(i), name)
+                        .on_hover_text(file.ds.source.display().to_string())
+                        .clicked()
+                        && st.active != Some(i)
+                    {
+                        st.active = Some(i);
+                        st.primary = 0;
+                        st.secondary = 1;
+                        st.checked.clear();
+                        st.p.curve_view.a = None;
+                        st.p.curve_view.b = None;
+                    }
+                    if ui.small_button("×").on_hover_text(tr!("Schließen", "Close")).clicked() {
+                        close = Some(i);
+                    }
+                });
+            }
+        });
         if let Some(i) = close {
             st.close_file(i);
         }
         st.sync_selection();
-        let names = st.channel_names();
-        if names.is_empty() {
+        let Some(ds) = st.dataset() else {
+            ui.weak(tr!("Dateien hierher ziehen", "Drop files here"));
             return;
+        };
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.strong(tr!("KANÄLE", "CHANNELS"));
+            ui.weak(ds.channels.len().to_string());
+        });
+        ui.add(
+            egui::TextEdit::singleline(&mut st.channel_search)
+                .hint_text(tr!("Kanal suchen …", "Find channel …"))
+                .desired_width(ui.available_width()),
+        );
+        ui.horizontal(|ui| {
+            if ui.small_button(tr!("Alle", "All")).clicked() {
+                st.checked.fill(true);
+            }
+            if ui.small_button(tr!("Keine", "None")).clicked() {
+                st.checked.fill(false);
+            }
+            ui.weak(tr!("✓ Kurve · X Referenz", "✓ Plot · X reference"));
+        });
+        let search = st.channel_search.to_lowercase();
+        let mut groups = std::collections::BTreeMap::<i64, Vec<usize>>::new();
+        for (i, ch) in ds.channels.iter().enumerate() {
+            if search.is_empty() || ch.name.to_lowercase().contains(&search) {
+                groups.entry(ch.metadata.group).or_default().push(i);
+            }
         }
+        egui::ScrollArea::vertical()
+            .id_salt("channel-tree")
+            .max_height((ui.available_height() - 170.0).max(130.0))
+            .show(ui, |ui| {
+                for (group, indices) in groups {
+                    let group_name = ds.metadata.groups.get(&group).map(|g| g.name.as_str()).unwrap_or("");
+                    let render = |ui: &mut egui::Ui| {
+                        for i in indices {
+                            let ch = &ds.channels[i];
+                            ui.horizontal(|ui| {
+                                ui.colored_label(super::curve::COLORS[i % super::curve::COLORS.len()], "━");
+                                if let Some(checked) = st.checked.get_mut(i) {
+                                    ui.checkbox(checked, "");
+                                }
+                                if ui
+                                    .selectable_label(st.primary == i, &ch.name)
+                                    .on_hover_text(format!("{}\n{}", ch.label(), ch.comment))
+                                    .clicked()
+                                {
+                                    st.primary = i;
+                                    st.checked.fill(false);
+                                    if let Some(c) = st.checked.get_mut(i) {
+                                        *c = true;
+                                    }
+                                }
+                                if ui
+                                    .selectable_label(st.secondary == i, "X")
+                                    .on_hover_text(tr!("Als X-/Zweitkanal verwenden", "Use as X/secondary channel"))
+                                    .clicked()
+                                {
+                                    st.secondary = i;
+                                }
+                            });
+                        }
+                    };
+                    if group_name.is_empty() {
+                        render(ui);
+                    } else {
+                        egui::CollapsingHeader::new(group_name)
+                            .id_salt(("group", group))
+                            .default_open(true)
+                            .show(ui, render);
+                    }
+                }
+            });
         ui.separator();
-        ui.heading(tr!("Kanäle", "Channels"));
-        ui.label(tr!("Hauptkanal", "Primary channel"));
-        egui::ComboBox::from_id_salt("primary")
-            .width(ui.available_width() - 8.0)
-            .selected_text(names.get(st.primary).cloned().unwrap_or_default())
-            .show_ui(ui, |ui| {
-                for (i, n) in names.iter().enumerate() {
-                    ui.selectable_value(&mut st.primary, i, n);
-                }
-            });
-        ui.label(tr!("Zweitkanal (Strom, Tacho, Korrelation)", "Secondary channel (current, tacho, correlation)"));
-        egui::ComboBox::from_id_salt("secondary")
-            .width(ui.available_width() - 8.0)
-            .selected_text(names.get(st.secondary).cloned().unwrap_or_default())
-            .show_ui(ui, |ui| {
-                for (i, n) in names.iter().enumerate() {
-                    ui.selectable_value(&mut st.secondary, i, n);
-                }
-            });
-        if let Some(d) = st.active_data()
-            && let Some(ch) = d.ds.channels.get(st.primary)
-        {
-            let q = quantity::quantity(&ch.unit);
-            let fs = ch.sample_rate();
-            ui.add_space(4.0);
-            egui::Grid::new("chinfo").num_columns(2).spacing([8.0, 2.0]).show(ui, |ui| {
-                ui.weak(tr!("Einheit", "Unit"));
-                ui.label(if ch.unit.is_empty() {
-                    "–".to_string()
-                } else {
-                    format!("{} ({})", ch.unit, q.name())
-                });
-                ui.end_row();
-                ui.weak(tr!("Abtastrate", "Sample rate"));
-                ui.label(fs.map(|f| format!("{} Hz", fmt_num(f))).unwrap_or_else(|| tr!("unbekannt", "unknown").into()));
-                ui.end_row();
-                ui.weak(tr!("Werte", "Samples"));
-                ui.label(ch.len().to_string());
-                ui.end_row();
-                ui.weak(if ch.x_is_time { tr!("Dauer", "Duration") } else { tr!("x-Spanne", "X range") });
-                ui.label(format!("{} {}", fmt_num(ch.duration()), ch.x_unit));
-                ui.end_row();
-            });
-        }
-        ui.add_space(4.0);
-        ui.checkbox(&mut st.fs_override_on, tr!("Abtastrate überschreiben", "Override sample rate"));
-        if st.fs_override_on {
-            ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut st.fs_override).range(0.001..=1e9).speed(10.0));
-                ui.label("Hz");
-            });
-            ui.weak(tr!(
-                "Nur nötig, wenn die Datei keine Zeitinformation enthält.",
-                "Only needed if the file has no timing information."
+        if let Some(ch) = ds.channels.get(st.primary) {
+            ui.strong(&ch.name);
+            ui.label(format!(
+                "{} · {}",
+                ch.unit,
+                ch.sample_rate()
+                    .map(|f| format!("{} Hz", fmt_num(f)))
+                    .unwrap_or_else(|| tr!("Zeitbasis unbekannt", "Unknown time base").into())
             ));
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.strong(tr!("Auswahl", "Selection"));
-            ui.weak(tr!("(Statistik, Matrix)", "(statistics, matrix)"));
-        });
-        ui.horizontal(|ui| {
-            if ui.small_button(tr!("alle", "all")).clicked() {
-                st.checked.iter_mut().for_each(|c| *c = true);
+            if let Some(x) = ds.channels.get(st.secondary) {
+                ui.weak(format!("X: {} [{}]", x.name, x.unit));
             }
-            if ui.small_button(tr!("keine", "none")).clicked() {
-                st.checked.iter_mut().for_each(|c| *c = false);
-            }
-        });
-        egui::ScrollArea::vertical().id_salt("chlist").show(ui, |ui| {
-            for (i, n) in names.iter().enumerate() {
-                if let Some(c) = st.checked.get_mut(i) {
-                    ui.checkbox(c, n);
+            egui::CollapsingHeader::new(tr!("Kanaldetails", "Channel details")).show(ui, |ui| {
+                ui.label(format!("{} {}", ch.len(), tr!("Messwerte", "samples")));
+                ui.label(format!("{} {}", fmt_num(ch.duration()), ch.x_unit));
+                if let Some(t) = &ch.metadata.trigger_time {
+                    ui.label(t);
                 }
-            }
-        });
+                if !ch.comment.is_empty() {
+                    ui.label(&ch.comment);
+                }
+                ui.checkbox(&mut st.fs_override_on, tr!("Abtastrate manuell", "Manual sample rate"));
+                if st.fs_override_on {
+                    ui.add(egui::DragValue::new(&mut st.fs_override).range(0.001..=1e9).suffix(" Hz"));
+                }
+            });
+        }
     }
 }
 
@@ -453,13 +475,63 @@ impl eframe::App for App {
             ui.add_space(2.0);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("side").resizable(true).default_size(270.0).show(ui, |ui| {
+        egui::Panel::left("side").resizable(true).default_size(255.0).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("side-scroll").show(ui, |ui| self.side_panel(ui));
         });
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                for t in Tab::ALL {
-                    ui.selectable_value(&mut self.state.tab, t, RichText::new(t.name()).size(15.0));
+                if !matches!(self.state.tab, Tab::Data | Tab::Report) {
+                    self.state.analysis_tab = self.state.tab;
+                }
+                if ui
+                    .selectable_label(self.state.tab == Tab::Data, RichText::new(tr!("Messdaten", "Measurements")).size(16.0))
+                    .clicked()
+                {
+                    self.state.tab = Tab::Data;
+                }
+                if ui
+                    .selectable_label(
+                        !matches!(self.state.tab, Tab::Data | Tab::Report),
+                        RichText::new(tr!("Auswertung", "Analysis")).size(16.0),
+                    )
+                    .clicked()
+                {
+                    self.state.tab = self.state.analysis_tab;
+                }
+                if ui
+                    .selectable_label(
+                        self.state.tab == Tab::Report,
+                        RichText::new(tr_fmt!("Bericht ({})", "Report ({})", self.state.report.len())).size(16.0),
+                    )
+                    .clicked()
+                {
+                    self.state.tab = Tab::Report;
+                }
+                if !matches!(self.state.tab, Tab::Data | Tab::Report) {
+                    ui.separator();
+                    egui::ComboBox::from_id_salt("analysis-category")
+                        .selected_text(self.state.tab.name())
+                        .show_ui(ui, |ui| {
+                            for t in Tab::ALL.into_iter().filter(|t| !matches!(t, Tab::Data | Tab::Report)) {
+                                ui.selectable_value(&mut self.state.tab, t, t.name());
+                            }
+                        });
+                }
+                if self.state.tab == Tab::Data && self.state.active.is_some() {
+                    ui.separator();
+                    if ui.button(tr!("Stromstoß / Peak", "Current pulse / peak")).clicked() {
+                        if let Some(ds) = self.state.dataset()
+                            && let Some(ch) = ds.channels.get(self.state.primary).cloned()
+                        {
+                            self.state.tab = Tab::Electrical;
+                            self.analyze(tr!("Stromstoß", "Current pulse"), move || {
+                                Ok(vec![crate::analysis::pulse::analysis(&ch, Default::default())?])
+                            });
+                        }
+                    }
+                    if ui.button("Powercurve / XY").clicked() {
+                        self.state.tab = Tab::Electrical;
+                    }
                 }
             });
             ui.separator();

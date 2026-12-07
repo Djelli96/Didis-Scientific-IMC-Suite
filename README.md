@@ -11,6 +11,17 @@ der Rohwerte (`phys = roh × Faktor + Offset`) und die Zeiteinheit des Abtastint
 (s, ms, µs …). Werden sie ignoriert, stimmen Amplituden und Abtastraten nicht und damit auch
 kein Spektrum. Die Suite liest beides aus der Datei und rechnet einheitlich in SI-Einheiten.
 
+## Neu in 0.7.1
+
+- Messdatenansicht mit großem Kurvenfenster, feinem Raster und Originalsample-Messcursorn A/B
+- Gemessene Peak-Werte direkt im Diagramm, Stromstoßauswertung mit Pulsbreite, Ladung und I²t
+- Powercurve / XY mit Messpunktwolke, Klassenmittel und Min/Max
+- IMC2-Mehrkanalfelder, komplexe Komponenten, Metadaten, Kanaltrigger und exakte 64-Bit-Rohwerte
+- Verifiziertes IMC3-Layout, JSON, HDF5 und Parquet; allgemeiner FAMOS-RAW-Export und Stapelkonvertierung
+- Linux-DEB und Windows-MSI
+
+Die geprüften Layouts und verbleibenden Grenzen sind in [FORMAT_SUPPORT.md](docs/FORMAT_SUPPORT.md) dokumentiert.
+
 ## Funktionen
 
 **Import**
@@ -54,9 +65,15 @@ passenden Einheiten.
 - [Excel-Messdaten](https://github.com/user-attachments/files/35957926/Demo_Messdaten.xlsx)
 - [Text](https://github.com/user-attachments/files/35957923/Demo_Bericht.txt)
 
+## Installer
+
+[Linux-x64-Paket 0.7.1 herunterladen (.deb)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/didis-scientific-imc-suite_0.7.1_amd64.deb)
+
+Linux-Paket bauen: `bash installer/build-linux.sh`. Die benötigten Bibliotheken und Mindest-GLIBC-Version stehen in den Paketabhängigkeiten.
+
 ## Windows-Installer
 
-[Windows-x64-Installer 0.5.9 herunterladen (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.5.9/Didi-Scientific-IMC-Suite-Setup-0.5.9-x64.msi)
+[Windows-x64-Installer 0.7.1 herunterladen (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi)
 Für die Installation ist kein Rust nötig.
 
 Installer selbst bauen (Windows, Rust MSVC-Toolchain und WiX 6):
@@ -126,6 +143,13 @@ interval (s, ms, µs, etc.). Ignoring either leads to incorrect amplitudes or sa
 and therefore incorrect spectra. The suite reads both from the file and consistently converts
 values to SI units.
 
+## New in 0.7.1
+
+Original-sample A/B measurement cursors and peak labels, transient pulse metrics,
+XY power curves, extended IMC2 metadata/component support, verified IMC3 layouts,
+JSON/HDF5/Parquet interchange, FAMOS RAW export and batch conversion. See
+[format support and limitations](docs/FORMAT_SUPPORT.md).
+
 ## Features
 
 **Import**
@@ -169,9 +193,15 @@ then uses the appropriate units.
 - [Excel measurement data](https://github.com/user-attachments/files/35957926/Demo_Messdaten.xlsx)
 - [Text](https://github.com/user-attachments/files/35957923/Demo_Bericht.txt)
 
+## Installers
+
+[Download the Linux x64 package 0.7.1 (.deb)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/didis-scientific-imc-suite_0.7.1_amd64.deb)
+
+Build the Linux package with `bash installer/build-linux.sh`. Package dependencies declare the required runtime libraries and minimum GLIBC version.
+
 ## Windows Installer
 
-[Download the Windows x64 installer 0.5.9 (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.5.9/Didi-Scientific-IMC-Suite-Setup-0.5.9-x64.msi)
+[Download the Windows x64 installer 0.7.1 (.msi)](https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi)
 Rust is not required to install the application.
 
 To build the installer yourself (Windows, Rust MSVC toolchain, and WiX 6):

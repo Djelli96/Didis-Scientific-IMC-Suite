@@ -1,245 +1,331 @@
-//! Register „Daten“: Dateiinformation, Kanalübersicht (mit imc-Details wie dx,
-//! Zeiteinheit, Skalierung), Zeitspalten-Einstellung für Tabellen und Vorschau.
-
-use std::sync::Arc;
-
-use eframe::egui::{self, RichText};
-use egui_plot::{Legend, Line, Plot, PlotPoints};
-
-use super::no_data;
-use crate::dsp::decimate_minmax;
-use crate::gui::app::App;
-use crate::gui::state::LogLevel;
-use crate::gui::worker::Output;
+//! Measurement workspace: curves first, import details and export on demand.
+use crate::data::Channel;
+use crate::gui::{app::App, curve, state::LogLevel, worker::Output};
 use crate::report::fmt_num;
+use eframe::egui;
+use std::sync::Arc;
 
 const TIME_UNITS: [(&str, f64); 6] = [("s", 1.0), ("ms", 1e-3), ("µs", 1e-6), ("ns", 1e-9), ("min", 60.0), ("h", 3600.0)];
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let Some(active) = app.state.active else {
-        no_data(ui, app);
+        super::no_data(ui, app);
         return;
     };
-    egui::ScrollArea::vertical().id_salt("data-scroll").auto_shrink([false, false]).show(ui, |ui| {
-        let ds = app.state.files[active].ds.clone();
-        ui.heading(ds.source.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Format: {}", ds.format)).weak());
-            if let Some(t) = &ds.trigger_time {
-                ui.separator();
-                ui.label(RichText::new(format!("Trigger: {t}")).weak());
-            }
-            ui.separator();
-            ui.label(RichText::new(ds.source.display().to_string()).weak());
-        });
-
-        // Tabellenimport: Zeitspalte und -einheit wählbar
-        let data = &mut app.state.files[active];
-        let rebuilt = data.table.as_ref().and_then(|table| {
+    egui::ScrollArea::vertical()
+        .id_salt("measurement-workspace")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let mut ds = app.state.files[active].ds.clone();
+            ui.horizontal(|ui| {
+                ui.heading(ds.source.file_name().unwrap_or_default().to_string_lossy());
+                ui.weak(format!("{} · {} {}", ds.format, ds.channels.len(), tr!("Kanäle", "channels")));
+            });
+            let p = &mut app.state.p;
+            curve::toolbar(ui, &mut p.curve_view, &mut p.show_measured_peak, &mut p.peak_in_view);
             ui.add_space(6.0);
-            egui::Frame::group(ui.style())
-                .show(ui, |ui| {
-                    ui.strong(tr!("Zeitachse der Tabelle", "Table time axis"));
-                    ui.weak(tr!(
-                        "Hier liegt bei Text-/Excel-Dateien die häufigste Fehlerquelle: Zeitspalte und ihre Einheit (s oder ms) prüfen!",
-                        "For text and Excel files, double-check the time column and its unit (s or ms)."
-                    ));
+            let selected = app.state.checked_indices();
+            let mut groups: Vec<Vec<&Channel>> = Vec::new();
+            for &i in selected.iter().take(32) {
+                let Some(ch) = ds.channels.get(i) else {
+                    continue;
+                };
+                if app.state.p.curve_view.overlay
+                    && let Some(group) = groups
+                        .iter_mut()
+                        .find(|g| g[0].unit == ch.unit && g[0].x_unit == ch.x_unit && g[0].x_is_time == ch.x_is_time)
+                {
+                    group.push(ch);
+                } else {
+                    groups.push(vec![ch]);
+                }
+            }
+            let height = if groups.len() == 1 {
+                (ui.available_height() - 105.0).clamp(360.0, 720.0)
+            } else {
+                290.0
+            };
+            for (i, channels) in groups.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.strong(channels.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(" · "));
+                });
+                let p = &mut app.state.p;
+                curve::show(
+                    ui,
+                    channels,
+                    &format!("curve-{active}-{i}-{}", channels[0].name),
+                    &mut p.curve_view,
+                    p.show_measured_peak,
+                    p.peak_in_view,
+                    p.pulse_mode,
+                    height,
+                );
+                ui.add_space(10.0);
+            }
+            if selected.len() > 32 {
+                ui.weak(tr!(
+                    "Es werden die ersten 32 ausgewählten Kanäle dargestellt.",
+                    "The first 32 selected channels are shown."
+                ));
+            }
+            ui.add_space(6.0);
+            egui::CollapsingHeader::new(tr!("Kanäle und Dateiinformationen", "Channels and file information")).show(ui, |ui| {
+                ui.label(ds.source.display().to_string());
+                if let Some(t) = &ds.trigger_time {
+                    ui.label(format!("Trigger: {t}"));
+                }
+                egui::ScrollArea::horizontal().id_salt("channel-table").show(ui, |ui| {
+                    egui::Grid::new("measurement-channels").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                        for h in [
+                            tr!("Kanal", "Channel"),
+                            tr!("Einheit", "Unit"),
+                            tr!("Werte", "Samples"),
+                            tr!("Abtastrate", "Sample rate"),
+                            tr!("Start", "Start"),
+                            tr!("Spanne", "Span"),
+                            "Min",
+                            "Max",
+                        ] {
+                            ui.strong(h);
+                        }
+                        ui.end_row();
+                        for ch in &ds.channels {
+                            let (lo, hi) = ch
+                                .values
+                                .iter()
+                                .copied()
+                                .filter(|v| v.is_finite())
+                                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+                            ui.label(&ch.name).on_hover_text(&ch.comment);
+                            ui.label(&ch.unit);
+                            ui.label(ch.len().to_string());
+                            ui.label(ch.sample_rate().map(|f| format!("{} Hz", fmt_num(f))).unwrap_or_else(|| "–".into()));
+                            ui.label(crate::analysis::pulse::time_label(ch.x_at(0)));
+                            ui.label(fmt_num(ch.duration()));
+                            ui.label(fmt_num(lo));
+                            ui.label(fmt_num(hi));
+                            ui.end_row();
+                        }
+                    });
+                });
+            });
+            if app.state.files[active].table.is_some() {
+                egui::CollapsingHeader::new(tr!("Zeitachse des Tabellenimports", "Table import time axis")).show(ui, |ui| {
+                    let mut import_error = None;
+                    let data = &mut app.state.files[active];
+                    let table = data.table.as_ref().unwrap();
                     let cfg = &mut data.table_cfg;
-                    let mut apply = false;
                     ui.horizontal_wrapped(|ui| {
                         ui.label(tr!("Zeitspalte", "Time column"));
-                        let sel = cfg
-                            .time_column
-                            .and_then(|c| table.headers.get(c).cloned())
-                            .unwrap_or_else(|| tr!("– keine (feste Abtastrate) –", "– none (fixed sample rate) –").into());
-                        egui::ComboBox::from_id_salt("timecol").selected_text(sel).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut cfg.time_column, None, tr!("– keine (feste Abtastrate) –", "– none (fixed sample rate) –"));
-                            for (i, h) in table.headers.iter().enumerate() {
-                                let u = table.units.get(i).filter(|u| !u.is_empty()).map(|u| format!(" [{u}]")).unwrap_or_default();
-                                ui.selectable_value(&mut cfg.time_column, Some(i), format!("{h}{u}"));
-                            }
-                        });
-                        if cfg.time_column.is_some() {
-                            ui.label(tr!("Einheit der Zeitspalte", "Time column unit"));
-                            let cur = TIME_UNITS
-                                .iter()
-                                .find(|(_, f)| (*f - cfg.time_unit_seconds).abs() < 1e-15)
-                                .map(|u| u.0)
-                                .unwrap_or("?");
-                            egui::ComboBox::from_id_salt("timeunit").selected_text(cur).show_ui(ui, |ui| {
-                                for (n, f) in TIME_UNITS {
-                                    ui.selectable_value(&mut cfg.time_unit_seconds, f, n);
+                        egui::ComboBox::from_id_salt("time-column")
+                            .selected_text(
+                                cfg.time_column
+                                    .and_then(|i| table.headers.get(i).cloned())
+                                    .unwrap_or_else(|| tr!("Feste Abtastrate", "Fixed sample rate").into()),
+                            )
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut cfg.time_column, None, tr!("Feste Abtastrate", "Fixed sample rate"));
+                                for (i, h) in table.headers.iter().enumerate() {
+                                    ui.selectable_value(&mut cfg.time_column, Some(i), h);
                                 }
                             });
+                        if cfg.time_column.is_some() {
+                            egui::ComboBox::from_id_salt("time-unit")
+                                .selected_text(
+                                    TIME_UNITS
+                                        .iter()
+                                        .find(|(_, v)| (*v - cfg.time_unit_seconds).abs() < 1e-15)
+                                        .map(|(n, _)| *n)
+                                        .unwrap_or("?"),
+                                )
+                                .show_ui(ui, |ui| {
+                                    for (n, v) in TIME_UNITS {
+                                        ui.selectable_value(&mut cfg.time_unit_seconds, v, n);
+                                    }
+                                });
                         } else {
-                            ui.label(tr!("Abtastrate", "Sample rate"));
-                            ui.add(egui::DragValue::new(&mut cfg.fallback_rate).range(0.001..=1e9).speed(10.0));
-                            ui.label("Hz");
+                            ui.add(egui::DragValue::new(&mut cfg.fallback_rate).range(0.001..=1e9).suffix(" Hz"));
                         }
                         if ui.button(tr!("Übernehmen", "Apply")).clicked() {
-                            apply = true;
+                            match table.to_dataset(cfg) {
+                                Ok(mut value) => {
+                                    value.source = ds.source.clone();
+                                    ds = Arc::new(value);
+                                    data.ds = ds.clone();
+                                    data.revision = Arc::new(());
+                                }
+                                Err(e) => import_error = Some(format!("{e:#}")),
+                            }
                         }
                     });
-                    apply.then(|| table.to_dataset(cfg))
-                })
-                .inner
-        });
-        let ds = match rebuilt {
-            Some(Ok(mut rebuilt)) => {
-                rebuilt.source = ds.source.clone();
-                let ds = Arc::new(rebuilt);
-                data.ds = ds.clone();
-                data.revision = Arc::new(());
+                    if let Some(error) = import_error {
+                        app.state.log(LogLevel::Error, error);
+                    }
+                });
                 app.state.sync_selection();
-                app.state.log(LogLevel::Info, tr!("Zeitachse neu berechnet", "Time axis recalculated"));
-                ds
             }
-            Some(Err(e)) => {
-                app.state.log(LogLevel::Error, format!("{e:#}"));
-                ds
-            }
-            None => ds,
-        };
-
-        ui.add_space(6.0);
-        ui.strong(tr_fmt!("Kanäle ({})", "Channels ({})", ds.channels.len()));
-        let reports = app.state.files[active].reports.clone();
-        egui::ScrollArea::horizontal().id_salt("chgrid-scroll").show(ui, |ui| {
-            egui::Grid::new("channels").striped(true).spacing([16.0, 4.0]).show(ui, |ui| {
-                for h in [
-                    tr!("Kanal", "Channel"),
-                    tr!("Einheit", "Unit"),
-                    tr!("Werte", "Samples"),
-                    tr!("Abtastrate", "Sample rate"),
-                    tr!("Dauer / x-Spanne", "Duration / x span"),
-                    "Start",
-                    tr!("Zeiteinheit (Datei)", "Time unit (file)"),
-                    tr!("dx (Datei)", "dx (file)"),
-                    tr!("Faktor", "Factor"),
-                    "Offset",
-                    tr!("Zahlenformat", "Number format"),
-                    "Min",
-                    "Max",
-                ] {
-                    ui.label(RichText::new(h).strong());
+            egui::CollapsingHeader::new(tr!("Metadaten und Importhinweise", "Metadata and import notes")).show(ui, |ui| {
+                if !ds.metadata.origin.is_empty() {
+                    ui.label(&ds.metadata.origin);
                 }
-                ui.end_row();
-                for (i, ch) in ds.channels.iter().enumerate() {
-                    let r = reports.get(i).filter(|r| r.name == ch.name);
-                    let (mn, mx) = ch
-                        .values
-                        .iter()
-                        .filter(|v| v.is_finite())
-                        .fold((f64::INFINITY, f64::NEG_INFINITY), |a, v| (a.0.min(*v), a.1.max(*v)));
-                    ui.label(&ch.name).on_hover_text(&ch.comment);
-                    ui.label(&ch.unit);
-                    ui.label(ch.len().to_string());
-                    ui.label(ch.sample_rate().map(|f| format!("{} Hz", fmt_num(f))).unwrap_or_else(|| "–".into()));
-                    ui.label(format!("{} {}", fmt_num(ch.duration()), ch.x_unit));
-                    ui.label(format!("{} {}", fmt_num(ch.x_at(0)), ch.x_unit));
-                    ui.label(if ch.source_x_unit.is_empty() {
-                        "–".to_string()
-                    } else {
-                        ch.source_x_unit.clone()
+                for g in ds.metadata.groups.values() {
+                    ui.label(format!("{}: {}", g.name, g.comment));
+                }
+                for t in &ds.metadata.texts {
+                    ui.label(format!("{}: {} {}", t.name, t.text, t.comment));
+                }
+                for v in &ds.metadata.single_values {
+                    ui.label(format!("{}: {} {} ({})", v.name, fmt_num(v.value), v.unit, v.comment));
+                }
+                for n in &ds.notes {
+                    ui.label(n);
+                }
+                if ds.channels.iter().any(|c| c.metadata.segments.len() > 1)
+                    && ui
+                        .button(tr!(
+                            "Aufnahmesegmente als einzelne Kanäle anzeigen",
+                            "Show acquisition segments as separate channels"
+                        ))
+                        .clicked()
+                {
+                    let mut added = Vec::new();
+                    let mut errors = Vec::new();
+                    for ch in &ds.channels {
+                        if ch.metadata.segments.len() > 1 {
+                            for k in 0..ch.metadata.segments.len() {
+                                match ch.extract_segment(k) {
+                                    Ok(c) if ds.find(&c.name).is_none() => added.push(c),
+                                    Ok(_) => {}
+                                    Err(e) => errors.push(format!("{e:#}")),
+                                }
+                            }
+                        }
+                    }
+                    let data = &mut app.state.files[active];
+                    Arc::make_mut(&mut data.ds).channels.extend(added);
+                    data.revision = Arc::new(());
+                    app.state.sync_selection();
+                    for e in errors {
+                        app.state.log(LogLevel::Error, e);
+                    }
+                }
+                for ch in &ds.channels {
+                    if ch.metadata.complex.is_some() {
+                        ui.label(tr_fmt!(
+                            "Komplexer Kanal: {} (zweite Komponente bleibt in RAW/JSON/HDF5/Parquet erhalten)",
+                            "Complex channel: {} (second component retained in RAW/JSON/HDF5/Parquet)",
+                            ch.name
+                        ));
+                    }
+                }
+                if ds.channels.iter().any(|c| c.metadata.complex.is_some())
+                    && ui
+                        .button(tr!(
+                            "Komplexe Komponenten als eigene Kanäle anzeigen",
+                            "Show complex components as separate channels"
+                        ))
+                        .clicked()
+                {
+                    let mut added = Vec::new();
+                    for ch in &ds.channels {
+                        if let Some(c) = &ch.metadata.complex {
+                            let mut aux = ch.clone();
+                            aux.name = format!("{} / {}", ch.name, if c.field_type == 4 { "Im" } else { "Phase" });
+                            if ds.find(&aux.name).is_some() {
+                                continue;
+                            }
+                            aux.unit = c.unit.clone();
+                            aux.values = c.values.clone();
+                            aux.comment = tr_fmt!("berechnet: zweite Komponente von {}", "calculated: second component of {}", ch.name);
+                            aux.metadata = ch.metadata.for_derived_channel(true);
+                            added.push(aux);
+                        }
+                    }
+                    let data = &mut app.state.files[active];
+                    Arc::make_mut(&mut data.ds).channels.extend(added);
+                    data.revision = Arc::new(());
+                    app.state.sync_selection();
+                }
+            });
+            export_controls(ui, app, &ds);
+            if ds.channels.iter().any(Channel::is_derived) && ui.small_button(tr!("Berechnete Kanäle entfernen", "Remove derived channels")).clicked() {
+                let data = &mut app.state.files[active];
+                data.revision = Arc::new(());
+                Arc::make_mut(&mut data.ds).channels.retain(|c| !c.is_derived());
+                app.state.sync_selection();
+            }
+        });
+}
+
+fn export_controls(ui: &mut egui::Ui, app: &mut App, ds: &Arc<crate::data::Dataset>) {
+    egui::CollapsingHeader::new(tr!("Messdaten exportieren", "Export measurement data"))
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(
+                    &mut app.state.p.export_all_files,
+                    tr!("Alle geladenen Dateien zusammenführen", "Combine all loaded files"),
+                );
+                if ui
+                    .checkbox(
+                        &mut app.state.p.export_absolute_time,
+                        tr!("Absolute Zeitstempel (CSV)", "Absolute timestamps (CSV)"),
+                    )
+                    .changed()
+                    && app.state.p.export_absolute_time
+                {
+                    app.state.p.export_zero_x = false;
+                }
+                if ui
+                    .checkbox(&mut app.state.p.export_zero_x, tr!("X bei null beginnen lassen", "Start X at zero"))
+                    .changed()
+                    && app.state.p.export_zero_x
+                {
+                    app.state.p.export_absolute_time = false;
+                }
+                egui::ComboBox::from_id_salt("export-separator")
+                    .selected_text(format!("CSV: {}", app.state.p.export_delimiter))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut app.state.p.export_delimiter, ';', ";");
+                        ui.selectable_value(&mut app.state.p.export_delimiter, ',', ",");
+                        ui.selectable_value(&mut app.state.p.export_delimiter, '\t', "Tab");
+                        ui.selectable_value(&mut app.state.p.export_delimiter, '|', "|");
                     });
-                    ui.label(
-                        r.map(|r| fmt_num(r.dx_file))
-                            .unwrap_or_else(|| ch.dx().map(fmt_num).unwrap_or_else(|| "–".into())),
-                    );
-                    ui.label(r.map(|r| fmt_num(r.factor)).unwrap_or_else(|| "–".into()));
-                    ui.label(r.map(|r| fmt_num(r.offset)).unwrap_or_else(|| "–".into()));
-                    ui.label(r.map(|r| r.number_format.clone()).unwrap_or_else(|| "–".into()));
-                    ui.label(fmt_num(mn));
-                    ui.label(fmt_num(mx));
-                    ui.end_row();
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (label, extension) in [
+                    ("CSV", "csv"),
+                    ("TSV", "tsv"),
+                    ("JSON", "json"),
+                    ("HDF5", "h5"),
+                    ("Parquet", "parquet"),
+                    ("IMC RAW", "raw"),
+                    ("Excel", "xlsx"),
+                ] {
+                    if ui.button(label).clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .set_title(tr!("Messdaten speichern", "Save measurements"))
+                            .add_filter(label, &[extension])
+                            .set_file_name(format!("Messdaten.{extension}"))
+                            .save_file()
+                    {
+                        let files: Vec<_> = if app.state.p.export_all_files {
+                            app.state.files.iter().map(|f| (*f.ds).clone()).collect()
+                        } else {
+                            vec![(**ds).clone()]
+                        };
+                        let options = crate::io::export::ExportOptions {
+                            delimiter: app.state.p.export_delimiter,
+                            absolute_time: app.state.p.export_absolute_time,
+                            zero_x_offset: app.state.p.export_zero_x,
+                        };
+                        app.spawn(tr!("Messdaten exportieren", "Export measurements"), move || {
+                            let combined = crate::io::export::combine_datasets(&files)?;
+                            crate::io::export::write_dataset(&combined, &path, &options)?;
+                            Ok(Output::Exported(path))
+                        });
+                    }
                 }
             });
         });
-        let irregular: Vec<&str> = ds
-            .channels
-            .iter()
-            .filter(|c| c.sampling_irregularity() > 0.01)
-            .map(|c| c.name.as_str())
-            .collect();
-        if !irregular.is_empty() {
-            ui.label(
-                RichText::new(tr_fmt!(
-                    "⚠ Ungleichmäßige Abtastung (> 1 % Abweichung): {} – Spektren nutzen die mittlere Abtastrate.",
-                    "⚠ Irregular sampling (> 1% deviation): {} – spectra use the estimated sample rate.",
-                    irregular.join(", ")
-                ))
-                .color(egui::Color32::from_rgb(200, 130, 0)),
-            );
-        }
-        if !ds.notes.is_empty() {
-            egui::CollapsingHeader::new(tr_fmt!("Import-Hinweise ({})", "Import notes ({})", ds.notes.len()))
-                .id_salt("notes")
-                .show(ui, |ui| {
-                    for n in &ds.notes {
-                        ui.label(format!("• {n}"));
-                    }
-                });
-        }
-        ui.horizontal(|ui| {
-            if ui
-                .button(tr!("💾 Messdaten als Excel speichern …", "💾 Save measurements as Excel …"))
-                .clicked()
-                && let Some(p) = rfd::FileDialog::new()
-                    .set_title(tr!("Messdaten speichern", "Save measurements"))
-                    .add_filter("Excel", &["xlsx"])
-                    .set_file_name(tr!("Messdaten.xlsx", "Measurements.xlsx"))
-                    .save_file()
-            {
-                let ds2 = ds.clone();
-                app.spawn(tr!("Messdaten exportieren", "Export measurements"), move || {
-                    crate::report::xlsx::export_dataset(&ds2, &p)?;
-                    Ok(Output::Exported(p))
-                });
-            }
-            let has_derived = ds.channels.iter().any(crate::data::Channel::is_derived);
-            if has_derived && ui.button(tr!("🗑 Berechnete Kanäle entfernen", "🗑 Remove derived channels")).clicked() {
-                let data = &mut app.state.files[active];
-                data.revision = Arc::new(());
-                let ds_mut = Arc::make_mut(&mut data.ds);
-                ds_mut.channels.retain(|c| !c.is_derived());
-                app.state.sync_selection();
-            }
-        });
-
-        // Vorschau der ausgewählten Kanäle (Hauptkanal, wenn nichts angehakt)
-        ui.add_space(8.0);
-        let idx = app.state.checked_indices();
-        ui.strong(tr!("Vorschau", "Preview"));
-        ui.weak(tr!(
-            "Ausgewählte Kanäle (links anhaken) bzw. Hauptkanal; Mausrad = Zoom, Ziehen = Verschieben, Doppelklick = Zurücksetzen.",
-            "Shows the channels selected on the left, or the primary channel. Scroll to zoom, drag to pan, double-click to reset."
-        ));
-        for (k, i) in idx.iter().enumerate().take(8) {
-            let Some(ch) = ds.channels.get(*i) else { continue };
-            let x = ch.x_values();
-            let (xs, ys) = decimate_minmax(&x, &ch.values, 6000);
-            let pts: Vec<[f64; 2]> = xs
-                .iter()
-                .zip(&ys)
-                .filter(|(a, b)| a.is_finite() && b.is_finite())
-                .map(|(a, b)| [*a, *b])
-                .collect();
-            Plot::new(format!("preview-{active}-{i}"))
-                .height(if idx.len() == 1 { 380.0 } else { 200.0 })
-                .legend(Legend::default())
-                .x_axis_label(if ch.x_is_time {
-                    tr!("Zeit [s]", "Time [s]").to_string()
-                } else {
-                    format!("x [{}]", ch.x_unit)
-                })
-                .y_axis_label(ch.label())
-                .link_axis(egui::Id::unique("preview-link"), [true, false])
-                .x_axis_formatter(|m, _| fmt_num(m.value))
-                .y_axis_formatter(|m, _| fmt_num(m.value))
-                .show(ui, |pu| pu.line(Line::new(ch.label(), PlotPoints::from(pts)).width(1.2)));
-            if k + 1 < idx.len() {
-                ui.add_space(4.0);
-            }
-        }
-    });
 }

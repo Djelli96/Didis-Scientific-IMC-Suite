@@ -27,9 +27,16 @@
           <File Source="imc-info.exe" />
           <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Diagnostics" Type="integer" Value="1" KeyPath="yes" />
         </Component>
+        <Component Id="Converter" Guid="16494EA6-7B7B-48AD-86D9-A0B730FE1789">
+          <File Source="imc_convert.exe" />
+          <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Converter" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
         <Component Id="Documentation" Guid="B3EDB504-D72E-4208-A5B9-D5089199EC43">
           <File Source="README.md" />
           <File Source="LICENSE" />
+          <File Source="THIRD_PARTY_NOTICES.md" />
+          <File Source="THIRD_PARTY_LICENSES.txt" />
+          <File Source="docs/FORMAT_SUPPORT.md" />
           <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Documentation" Type="integer" Value="1" KeyPath="yes" />
         </Component>
       </Directory>
@@ -38,6 +45,7 @@
     <Feature Id="ScientificSuite" Title="Didi's Scientific IMC Suite" Level="1">
       <ComponentRef Id="Application" />
       <ComponentRef Id="Diagnostics" />
+      <ComponentRef Id="Converter" />
       <ComponentRef Id="Documentation" />
     </Feature>
   </Package>

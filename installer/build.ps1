@@ -18,6 +18,7 @@ $buildEnv = @{
     CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = '-C target-feature=+crt-static'
     CARGO_ENCODED_RUSTFLAGS = $null
     RUSTFLAGS = $null
+    CMAKE_MSVC_RUNTIME_LIBRARY = 'MultiThreaded'
 }
 $previousEnv = @{}
 Push-Location -LiteralPath $repo
@@ -40,10 +41,17 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The Windows release build failed.' }
 
     $binaries = Join-Path $metadata.target_directory "$target/release"
+    $licenses = Join-Path $metadata.target_directory 'installer'
+    $licenseBundle = Join-Path $licenses 'THIRD_PARTY_LICENSES.txt'
+    New-Item -ItemType Directory -Force -Path $licenses | Out-Null
+    $python = Get-Command python3, python -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $python) { throw 'Python 3 is required to generate the dependency license bundle (installer/collect-licenses.py).' }
+    & $python.Source (Join-Path $PSScriptRoot 'collect-licenses.py') $licenseBundle
+    if ($LASTEXITCODE -ne 0) { throw 'Dependency license collection failed.' }
     $installer = Join-Path $metadata.target_directory "installer/Didi-Scientific-IMC-Suite-Setup-$version-x64.msi"
     $wixArguments = @(
         'build', '-arch', 'x64', '-d', "AppVersion=$version",
-        '-b', $binaries, '-b', $repo, '-pdbtype', 'none',
+        '-b', $binaries, '-b', $repo, '-b', $licenses, '-pdbtype', 'none',
         (Join-Path $PSScriptRoot 'ScientificSuite.wxs'), '-o', $installer
     )
     if ($Wix.EndsWith('.dll', [StringComparison]::OrdinalIgnoreCase)) {

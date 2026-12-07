@@ -103,6 +103,7 @@ pub fn filter_channel(ch: &Channel, fs: f64, spec: &FilterSpec) -> anyhow::Resul
         x_is_time: ch.x_is_time,
         x_unit: ch.x_unit.clone(),
         source_x_unit: ch.source_x_unit.clone(),
+        metadata: ch.metadata.for_derived_channel(true),
     };
     let mut out = AnalysisOutput::new(tr!("Signalaufbereitung", "Signal conditioning"), format!("Filter: {desc}"), ch.label());
     let u = ch.unit.as_str();
@@ -316,6 +317,10 @@ fn filter_action(app: &mut App) {
         );
         return;
     };
+    if let Err(error) = crate::analysis::Signal::validate_time_axis(&ch, app.state.fs_override().is_some()) {
+        log_err(app, error);
+        return;
+    }
     if ch.sampling_irregularity() > 0.01 && app.state.p.filter.kind.uses_frequency() {
         app.state.log(
             crate::gui::state::LogLevel::Warn,
@@ -355,7 +360,7 @@ mod tests {
             .map(|i| (2.0 * std::f64::consts::PI * 5.0 * i as f64 / fs).sin() + 0.5 * (2.0 * std::f64::consts::PI * 200.0 * i as f64 / fs).sin())
             .collect();
         v[500] = f64::NAN;
-        let ch = Channel {
+        let mut ch = Channel {
             name: "a".into(),
             unit: "V".into(),
             comment: String::new(),
@@ -364,13 +369,27 @@ mod tests {
             x_is_time: true,
             x_unit: "s".into(),
             source_x_unit: "ms".into(),
+            metadata: Default::default(),
         };
+        ch.metadata.group = 9;
+        ch.metadata.trigger_time = Some("2026-12-07T10:00:00.250Z".into());
+        ch.metadata.segments.push(crate::data::Segment {
+            start: 0,
+            len: ch.len(),
+            x0: 0.0,
+            add_time: 0.0,
+        });
+        ch.metadata.properties.insert("factor".into(), "1000".into());
         let spec = FilterSpec {
             kind: FilterKind::ButterLowpass,
             f1: 20.0,
             ..Default::default()
         };
         let (new, out) = filter_channel(&ch, fs, &spec).unwrap();
+        assert_eq!(new.metadata.trigger_time, ch.metadata.trigger_time);
+        assert_eq!(new.metadata.group, 9);
+        assert_eq!(new.metadata.segments.len(), 1);
+        assert!(new.metadata.properties.is_empty());
         assert!(new.values[500].is_nan());
         assert!(new.values.iter().enumerate().all(|(i, v)| i == 500 || v.is_finite()));
         // 200-Hz-Anteil entfernt: RMS ≈ 1/√2

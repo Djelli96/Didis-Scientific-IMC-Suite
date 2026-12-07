@@ -1,0 +1,21 @@
+[package]
+name = "scientific-imc-python"
+version = "0.7.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "scientific_imc"
+crate-type = ["cdylib"]
+
+[dependencies]
+scientific_suite = { path = "../.." }
+pyo3 = { version = "0.27", features = ["extension-module", "abi3-py310"] }
+serde_json = "1"
+
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = "thin"

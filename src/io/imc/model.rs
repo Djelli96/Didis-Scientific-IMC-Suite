@@ -26,6 +26,9 @@ pub struct ImcFile {
     pub codepage: Option<String>,
     pub origin: Option<String>,
     pub global_trigger: Option<TriggerTime>,
+    pub metadata: crate::data::metadata::DatasetMetadata,
+    /// Buffer definitions may occur at file, field or component level.
+    pub buffers: Vec<BufferInfo>,
     pub groups: Vec<ChannelGroup>,
     pub sample_blocks: Vec<SampleBlock>,
     pub warnings: Vec<String>,
@@ -46,6 +49,7 @@ pub struct ChannelGroup {
     /// Name aus übergeordnetem CB-Key (Gruppe)
     pub group_name: String,
     pub texts: Vec<String>,
+    pub properties: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -95,6 +99,20 @@ pub struct Component {
     pub cp: Option<CpInfo>,
     pub buffers: Vec<BufferInfo>,
     pub cr: Option<CrInfo>,
+    pub cd: Option<CdInfo>,
+    pub trigger: Option<TriggerTime>,
+    pub channels: Vec<ChannelBinding>,
+    pub properties: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ChannelBinding {
+    pub group: i64,
+    /// Digital channel bit position: 1..16; zero denotes analog values.
+    pub bit_index: i64,
+    pub name: String,
+    pub comment: String,
+    pub properties: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -122,6 +140,7 @@ pub struct BufferInfo {
     pub filled_bytes: usize,
     pub x0: f64,
     pub add_time: f64,
+    pub new_event: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -155,6 +174,8 @@ pub enum NumberFormat {
     F64,
     Digital16,
     U48,
+    U64,
+    I64,
 }
 
 impl NumberFormat {
@@ -170,6 +191,8 @@ impl NumberFormat {
             8 => Self::F64,
             11 => Self::Digital16,
             13 => Self::U48,
+            12 => Self::U64,
+            14 => Self::I64,
             _ => return None,
         })
     }
@@ -180,7 +203,7 @@ impl NumberFormat {
             Self::U16 | Self::I16 | Self::Digital16 => 2,
             Self::U32 | Self::I32 | Self::F32 => 4,
             Self::U48 => 6,
-            Self::F64 => 8,
+            Self::F64 | Self::U64 | Self::I64 => 8,
         }
     }
 
@@ -201,9 +224,9 @@ impl NumberFormat {
             9 => tr!("imc transitional (nicht unterstützt)", "imc transitional (unsupported)"),
             10 => tr!("Zeitstempel ASCII (nicht unterstützt)", "ASCII timestamp (unsupported)"),
             11 => "2-Byte digital",
-            12 => tr!("uint64 (nicht unterstützt)", "uint64 (unsupported)"),
+            12 => "uint64",
             13 => "uint48",
-            14 => tr!("int64 (nicht unterstützt)", "int64 (unsupported)"),
+            14 => "int64",
             _ => "unbekannt",
         }
     }

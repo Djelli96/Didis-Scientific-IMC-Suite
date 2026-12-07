@@ -2,9 +2,10 @@
 
 use anyhow::Result;
 
-use super::fields::Fields;
+use super::fields::{Fields, codepage_encoding, decode_text_codepage};
 use super::keys::{RawKey, tokenize};
 use super::model::*;
+use crate::data::metadata::{GroupInfo, NamedText, SingleValue};
 
 pub fn parse_structure(buf: &[u8]) -> Result<ImcFile> {
     let (keys, warnings) = tokenize(buf)?;
@@ -25,8 +26,11 @@ pub fn parse_structure(buf: &[u8]) -> Result<ImcFile> {
             }
             file.warnings.push(msg);
         }
+        if matches!(&key.name, b"NO" | b"CB" | b"CT" | b"CN" | b"CD" | b"NT" | b"Cb") {
+            retain_key(&mut file, key);
+        }
     }
-    if file.groups.is_empty() {
+    if file.groups.is_empty() && file.metadata.single_values.is_empty() && file.metadata.texts.is_empty() {
         anyhow::bail!(tr!("Die Datei enthält keine Kanäle (kein CG-Key)", "The file contains no channels (no CG key)"));
     }
     Ok(file)
@@ -53,28 +57,50 @@ fn handle_key(
             }
         }
         b"NO" => {
-            let mut f = Fields::new(key.content, "NO");
+            let mut f = Fields::encoded(key.content, "NO", file.codepage.as_deref());
             let origin = f.int()?;
             let generator = f.sized_text().unwrap_or_default();
             file.origin = Some(format!("{} ({})", generator, if origin == 1 { "berechnet" } else { "Original" }));
+            file.metadata.origin = file.origin.clone().unwrap_or_default();
         }
         b"NL" => {
             let mut f = Fields::new(key.content, "NL");
             file.codepage = Some(f.text_field()?);
+            file.metadata.codepage = file.codepage.clone().unwrap_or_default();
+            file.metadata.language = f.text_field().unwrap_or_default();
+            if let Some(codepage) = file.codepage.as_deref().filter(|c| *c != "0")
+                && codepage_encoding(codepage).is_none()
+            {
+                file.warnings.push(format!("NL: unsupported codepage {codepage}; Windows-1252 fallback used"));
+            }
         }
         b"CB" => {
-            let mut f = Fields::new(key.content, "CB");
-            let _idx = f.int()?;
+            let mut f = Fields::encoded(key.content, "CB", file.codepage.as_deref());
+            let idx = f.int()?;
             *group_name = f.sized_text().unwrap_or_default();
+            let comment = f.sized_text().unwrap_or_default();
+            file.metadata.groups.insert(
+                idx,
+                GroupInfo {
+                    name: group_name.clone(),
+                    comment,
+                },
+            );
         }
         b"CT" => {
-            let mut f = Fields::new(key.content, "CT");
-            let _idx = f.int()?;
+            let mut f = Fields::encoded(key.content, "CT", file.codepage.as_deref());
+            let idx = f.int()?;
             let name = f.sized_text().unwrap_or_default();
             let text = f.sized_text().unwrap_or_default();
             if let Some(g) = file.groups.last_mut() {
                 g.texts.push(format!("{name}: {text}"));
             }
+            file.metadata.texts.push(NamedText {
+                group: idx,
+                name,
+                text,
+                comment: f.sized_text().unwrap_or_default(),
+            });
         }
         b"CG" => {
             let mut f = Fields::new(key.content, "CG");
@@ -85,14 +111,14 @@ fn handle_key(
             };
             file.groups.push(ChannelGroup {
                 cg: Some(cg),
-                cd: pending_cd.take(),
-                trigger: pending_nt.take().or(file.global_trigger),
+                cd: pending_cd.clone(),
+                trigger: (*pending_nt).or(file.global_trigger),
                 group_name: group_name.clone(),
                 ..Default::default()
             });
         }
         b"CD" => {
-            let mut f = Fields::new(key.content, "CD");
+            let mut f = Fields::encoded(key.content, "CD", file.codepage.as_deref());
             let mut cd = CdInfo {
                 version: key.version,
                 dx: f.float()?,
@@ -102,13 +128,18 @@ fn handle_key(
             };
             if key.version >= 2 {
                 let _reduction = f.opt_int();
-                let _multi_events = f.opt_int();
+                let multi_events = f.opt_int();
+                if multi_events.is_some_and(|n| n != 0) {
+                    file.warnings
+                        .push("CD: event timing flags present; event descriptors are retained but not interpreted".into());
+                }
                 let _sort_buffer = f.opt_int();
                 cd.x0 = f.opt_float();
                 cd.pretrigger_application = f.opt_int();
             }
             match file.groups.last_mut() {
-                Some(g) if g.cd.is_none() && g.components.is_empty() => g.cd = Some(cd),
+                Some(g) if g.components.is_empty() => g.cd = Some(cd),
+                Some(g) => g.components.last_mut().unwrap().cd = Some(cd),
                 _ => *pending_cd = Some(cd),
             }
         }
@@ -124,7 +155,7 @@ fn handle_key(
             };
             match file.groups.last_mut() {
                 Some(g) if g.components.is_empty() => g.trigger = Some(t),
-                Some(_) => *pending_nt = Some(t),
+                Some(g) => g.components.last_mut().unwrap().trigger = Some(t),
                 None => file.global_trigger = Some(t),
             }
         }
@@ -133,9 +164,13 @@ fn handle_key(
             let index = f.int()?;
             let digital = f.int().unwrap_or(1) == 2;
             let g = current_group(file)?;
+            let cd = g.components.last().and_then(|c| c.cd.clone()).or_else(|| g.cd.clone());
+            let trigger = g.components.last().and_then(|c| c.trigger).or(g.trigger);
             g.components.push(Component {
                 index,
                 digital,
+                cd,
+                trigger,
                 ..Default::default()
             });
         }
@@ -155,10 +190,13 @@ fn handle_key(
         }
         b"Cb" => {
             let buffers = parse_cb(key.content)?;
-            current_component(file)?.buffers.extend(buffers);
+            file.buffers.extend_from_slice(&buffers);
+            if let Some(comp) = file.groups.last_mut().and_then(|g| g.components.last_mut()) {
+                comp.buffers.extend(buffers);
+            }
         }
         b"CR" => {
-            let mut f = Fields::new(key.content, "CR");
+            let mut f = Fields::encoded(key.content, "CR", file.codepage.as_deref());
             let cr = CrInfo {
                 transform: f.int()? == 1,
                 factor: f.float()?,
@@ -169,12 +207,19 @@ fn handle_key(
             current_component(file)?.cr = Some(cr);
         }
         b"CN" => {
-            let mut f = Fields::new(key.content, "CN");
-            let _group_index = f.int()?;
+            let mut f = Fields::encoded(key.content, "CN", file.codepage.as_deref());
+            let group_index = f.int()?;
             let _reserved = f.int()?;
             let index_bit = f.int()?;
             let name = f.sized_text()?;
             let comment = f.sized_text().unwrap_or_default();
+            current_component(file)?.channels.push(ChannelBinding {
+                group: group_index,
+                bit_index: index_bit,
+                name: name.clone(),
+                comment: comment.clone(),
+                ..Default::default()
+            });
             let g = current_group(file)?;
             g.name = name;
             g.comment = comment;
@@ -190,9 +235,33 @@ fn handle_key(
                 data_len: key.content.len() - comma - 1,
             });
         }
-        // Darstellungs-/Zusatzinformationen ohne Einfluss auf die Messwerte
-        b"ND" | b"NU" | b"Np" | b"NE" | b"CI" | b"Ca" | b"CZ" | b"CV" | b"Cv" | b"Ce" => {}
+        b"CI" => {
+            retain_key(file, key);
+            let mut f = Fields::encoded(key.content, "CI", file.codepage.as_deref());
+            let group = f.int()?;
+            let code = f.int()?;
+            let fmt = NumberFormat::from_code(code).ok_or_else(|| anyhow::anyhow!("CI: unsupported numeric format {code}"))?;
+            let name = f.sized_text()?;
+            let value = super::decode::decode_value(f.binary(fmt.size())?, fmt, file.processor != 2);
+            let unit = f.sized_text()?;
+            let comment = f.sized_text().unwrap_or_default();
+            file.metadata.single_values.push(SingleValue {
+                group,
+                name,
+                value,
+                unit,
+                comment,
+            });
+        }
+        b"ND" | b"NU" | b"Np" | b"NE" | b"Ca" | b"CZ" | b"CV" | b"Cv" | b"Ce" => {
+            retain_key(file, key);
+            if matches!(&key.name, b"NE" | b"CV" | b"Cv" | b"Ce") {
+                file.warnings
+                    .push(format!("{}: BUS/event descriptors retained; decoding is not supported", key.name_str()));
+            }
+        }
         other => {
+            retain_key(file, key);
             let name = String::from_utf8_lossy(other);
             if other[0] == b'C' {
                 file.warnings.push(tr_fmt!(
@@ -203,6 +272,25 @@ fn handle_key(
         }
     }
     Ok(())
+}
+
+fn retain_key(file: &mut ImcFile, key: &RawKey<'_>) {
+    // Include position so repeated properties remain recoverable. Binary values
+    // are hexadecimal; text values use the declared encoding.
+    let value = if key.content.iter().any(|b| *b < 0x20 && !b.is_ascii_whitespace()) {
+        format!("hex:{}", key.content.iter().map(|b| format!("{b:02x}")).collect::<String>())
+    } else {
+        decode_text_codepage(key.content, file.codepage.as_deref())
+    };
+    let name = format!("{}@{}:v{}", key.name_str(), key.offset, key.version);
+    file.metadata.properties.insert(name.clone(), value.clone());
+    if let Some(g) = file.groups.last_mut() {
+        if let Some(c) = g.components.last_mut() {
+            c.properties.insert(name, value);
+        } else {
+            g.properties.insert(name, value);
+        }
+    }
 }
 
 /// Cb: Anzahl Puffer, Bytes Userinfo, danach je Puffer
@@ -219,7 +307,7 @@ fn parse_cb(content: &[u8]) -> Result<Vec<BufferInfo>> {
         n <= remaining_fields / 9,
         tr_fmt!("Cb enthält weniger Felder als für {n} Puffer benötigt", "Cb has too few fields for {n} buffers")
     );
-    let has_new_event = user_bytes == 0 && n.checked_mul(11) == Some(remaining_fields);
+    let has_extra_event = user_bytes == 0 && n.checked_mul(11) == Some(remaining_fields);
 
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
@@ -230,20 +318,24 @@ fn parse_cb(content: &[u8]) -> Result<Vec<BufferInfo>> {
             size: f.usize()?,
             offset_first_sample: f.usize()?,
             filled_bytes: f.usize()?,
-            x0: {
-                let _reserved = f.int()?;
-                f.float()?
-            },
-            add_time: f.float().unwrap_or(0.0),
+            new_event: f.int()? == 1,
+            x0: f.float()?,
+            add_time: f.float()?,
         };
         out.push(b);
-        if i + 1 < n {
+        if user_bytes > 0 || i + 1 < n || !f.at_end() {
             anyhow::ensure!(
                 user_bytes <= f.rest().len(),
                 tr!("Cb: Userinfo überschreitet den Key-Inhalt", "Cb: user information exceeds the key length")
             );
-            f.skip_bytes(user_bytes);
-            if has_new_event {
+            if user_bytes == 0 {
+                // Zero is a minimum user-info size, not necessarily an empty
+                // field. Some writers append a delimiter-terminated string.
+                let _ = f.raw()?;
+            } else {
+                f.skip_bytes(user_bytes);
+            }
+            if has_extra_event {
                 let _ = f.int();
             }
         }
@@ -288,5 +380,13 @@ mod tests {
     #[test]
     fn buffer_count_cannot_exceed_available_fields() {
         assert!(parse_cb(b"100,0,1,1,0,4,0,4,1,0,0,").is_err());
+    }
+
+    #[test]
+    fn buffer_user_information_does_not_shift_the_next_descriptor() {
+        let buffers = parse_cb(b"2,0,1,1,0,4,0,4,1,0,0,source,2,1,4,4,0,4,1,2,0,other").unwrap();
+        assert_eq!(buffers[1].buffer_ref, 2);
+        let buffers = parse_cb(b"2,3,1,1,0,4,0,4,1,0,0,a,b,2,1,4,4,0,4,1,2,0,c,d").unwrap();
+        assert_eq!(buffers[1].offset_in_cs, 4);
     }
 }

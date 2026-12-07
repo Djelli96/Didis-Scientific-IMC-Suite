@@ -8,6 +8,7 @@
 //! * [`plot_view`] – interaktive Diagramme
 
 mod app;
+mod curve;
 mod plot_view;
 mod results;
 mod showcase;
@@ -52,7 +53,6 @@ fn icon() -> egui::IconData {
 
 pub fn run() -> eframe::Result {
     let options = eframe::NativeOptions {
-        #[cfg(windows)]
         renderer: if std::env::var("SUITE_RENDERER").as_deref() == Ok("wgpu") {
             eframe::Renderer::Wgpu
         } else {

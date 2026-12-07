@@ -167,9 +167,11 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
 }
 
 fn tacho_action(app: &mut App) {
-    let Some(revision) = app.state.active_data().map(|d| d.revision.clone()) else {
-        return;
-    };
+    let Some(data) = app.state.active_data() else { return };
+    let revision = data.revision.clone();
+    let Some(source) = data.ds.channels.get(app.state.primary) else { return };
+    let mut metadata = source.metadata.for_derived_channel(false);
+    metadata.trigger_time = metadata.trigger_time.or_else(|| data.ds.trigger_time.clone());
     let ppr = app.state.p.pulses_per_rev;
     let Some(s) = primary(app) else { return };
     app.spawn(tr_fmt!("Drehzahl aus {}", "Rotational speed from {}", s.name), move || {
@@ -188,6 +190,7 @@ fn tacho_action(app: &mut App) {
             x_is_time: true,
             x_unit: "s".into(),
             source_x_unit: "s".into(),
+            metadata,
         };
         Ok(Output::NewChannel {
             revision,

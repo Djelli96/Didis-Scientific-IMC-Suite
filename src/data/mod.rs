@@ -1,28 +1,33 @@
 //! Datenmodell: Kanäle mit physikalischen Werten, Einheit und Zeitachse in Sekunden.
 
+pub mod metadata;
 pub mod table;
 pub mod units;
+pub use metadata::*;
+
+use serde::{Deserialize, Serialize};
 
 use std::path::PathBuf;
 
 pub use table::{RawTable, TableConfig};
 
 /// Abszisse eines Kanals. Bei Zeitsignalen immer in **Sekunden**.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum XAxis {
     /// Äquidistant: `x[i] = x0 + i * dx`
     Uniform { dx: f64, x0: f64 },
     /// Explizite Stützstellen (z. B. aus einer Zeit-Spalte oder XY-Kanal)
-    Explicit(Vec<f64>),
+    Explicit(#[serde(with = "metadata::samples")] Vec<f64>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Channel {
     pub name: String,
     /// Einheit der Messwerte (z. B. `V`, `mV`, `m/s²`)
     pub unit: String,
     pub comment: String,
     /// Physikalische Messwerte (bereits mit Faktor/Offset skaliert)
+    #[serde(with = "metadata::samples")]
     pub values: Vec<f64>,
     pub x: XAxis,
     /// `true`, wenn die Abszisse eine Zeit ist (dann in Sekunden). Bei Spektren z. B. Hz.
@@ -31,6 +36,8 @@ pub struct Channel {
     pub x_unit: String,
     /// Einheit der Abszisse so, wie sie in der Quelldatei stand (z. B. `ms`)
     pub source_x_unit: String,
+    #[serde(default)]
+    pub metadata: ChannelMetadata,
 }
 
 impl Channel {
@@ -97,6 +104,64 @@ impl Channel {
         self.x_at(self.values.len() - 1) - self.x_at(0)
     }
 
+    /// Extract one acquisition segment without closing gaps or changing absolute sample times.
+    pub fn extract_segment(&self, index: usize) -> anyhow::Result<Self> {
+        let segment = self.metadata.segments.get(index).ok_or_else(|| anyhow::anyhow!("Unknown segment {index}"))?;
+        let end = segment
+            .start
+            .checked_add(segment.len)
+            .filter(|&n| n <= self.len())
+            .ok_or_else(|| anyhow::anyhow!("Invalid segment sample range"))?;
+        anyhow::ensure!(segment.len > 0, "Empty acquisition segment");
+        let mut result = self.clone();
+        result.name = format!("{} / Segment {}", self.name, index + 1);
+        result.comment = tr_fmt!("berechnet: Segment {} aus {}", "calculated: segment {} from {}", index + 1, self.name);
+        result.values = self.values[segment.start..end].to_vec();
+        result.x = match &self.x {
+            XAxis::Uniform { dx, .. } => XAxis::Uniform {
+                dx: *dx,
+                x0: self.x_at(segment.start),
+            },
+            XAxis::Explicit(x) => {
+                anyhow::ensure!(x.len() == self.len(), "X/Y lengths differ");
+                let xs = x[segment.start..end].to_vec();
+                if xs.len() > 1 && xs.windows(2).all(|p| ((p[1] - p[0]) - (xs[1] - xs[0])).abs() < 1e-8 * (xs[1] - xs[0]).abs()) {
+                    XAxis::Uniform { dx: xs[1] - xs[0], x0: xs[0] }
+                } else {
+                    XAxis::Explicit(xs)
+                }
+            }
+        };
+        if let Some(c) = &mut result.metadata.complex {
+            anyhow::ensure!(c.values.len() == self.len(), "Complex component lengths differ");
+            c.values = c.values[segment.start..end].to_vec();
+        }
+        if let Some(exact) = &mut result.metadata.exact_integers {
+            match exact {
+                ExactIntegers::Signed(v) => {
+                    anyhow::ensure!(v.len() == self.len(), "Raw integer lengths differ");
+                    *v = v[segment.start..end].to_vec();
+                }
+                ExactIntegers::Unsigned(v) => {
+                    anyhow::ensure!(v.len() == self.len(), "Raw integer lengths differ");
+                    *v = v[segment.start..end].to_vec();
+                }
+            }
+        }
+        // Keep the original common trigger, with the selected relative time offset.
+        result
+            .metadata
+            .properties
+            .insert("segment.original_add_time".into(), segment.add_time.to_string());
+        result.metadata.segments = vec![Segment {
+            start: 0,
+            len: segment.len,
+            x0: self.x_at(segment.start),
+            add_time: 0.0,
+        }];
+        Ok(result)
+    }
+
     /// Anzeigename mit Einheit, z. B. `xl [V]`
     pub fn label(&self) -> String {
         if self.unit.is_empty() {
@@ -108,7 +173,7 @@ impl Channel {
 }
 
 /// Ein geladener Datensatz (eine Datei).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Dataset {
     pub source: PathBuf,
     /// z. B. `IMC RAW`, `CSV`, `Excel`
@@ -117,6 +182,8 @@ pub struct Dataset {
     /// Hinweise beim Import (Warnungen, Umrechnungen) – werden in der GUI angezeigt.
     pub notes: Vec<String>,
     pub trigger_time: Option<String>,
+    #[serde(default)]
+    pub metadata: DatasetMetadata,
 }
 
 impl Dataset {
@@ -149,6 +216,22 @@ pub fn median_step(x: &[f64]) -> Option<f64> {
     (m > 0.0).then_some(m)
 }
 
+/// Offset of B's relative clock in A's clock, from the independently recorded UTC triggers.
+pub(crate) fn trigger_time_offset(a: &Channel, b: &Channel) -> anyhow::Result<f64> {
+    match (&a.metadata.trigger_time, &b.metadata.trigger_time) {
+        (Some(a), Some(b)) => {
+            let a = chrono::DateTime::parse_from_rfc3339(a)?;
+            let b = chrono::DateTime::parse_from_rfc3339(b)?;
+            let duration = b.signed_duration_since(a);
+            Ok(duration
+                .num_nanoseconds()
+                .map(|n| n as f64 * 1e-9)
+                .unwrap_or_else(|| duration.num_milliseconds() as f64 * 1e-3))
+        }
+        _ => Ok(0.0),
+    }
+}
+
 /// Bringt zwei Kanäle auf das gemeinsame äquidistante Zeitraster über den überlappenden Zeitbereich.
 ///
 /// Rückgabe: `(werte_a, werte_b, abtastrate)`.
@@ -159,6 +242,7 @@ pub fn align_pair(a: &Channel, b: &Channel) -> anyhow::Result<(Vec<f64>, Vec<f64
 
 /// Wie [`align_pair`], zusätzlich mit dem Zeitpunkt der ersten gemeinsamen Stützstelle.
 pub(crate) fn align_pair_with_time(a: &Channel, b: &Channel) -> anyhow::Result<(Vec<f64>, Vec<f64>, f64, f64)> {
+    let b_offset = trigger_time_offset(a, b)?;
     let overlap_error = || {
         anyhow::anyhow!(tr_fmt!(
             "Kanäle '{}' und '{}' überlappen sich nicht ausreichend",
@@ -174,7 +258,7 @@ pub(crate) fn align_pair_with_time(a: &Channel, b: &Channel) -> anyhow::Result<(
         && *da > 0.0
         && ((da - db) / da).abs() < 1e-9
     {
-        let shift = (xb - xa) / da;
+        let shift = (xb + b_offset - xa) / da;
         if (shift - shift.round()).abs() < 1e-6 {
             let shift = shift.round() as i64;
             let (sa, sb) = if shift >= 0 {
@@ -194,7 +278,7 @@ pub(crate) fn align_pair_with_time(a: &Channel, b: &Channel) -> anyhow::Result<(
     }
 
     let points_a = interpolation_points(a)?;
-    let points_b = interpolation_points(b)?;
+    let points_b = interpolation_points(b)?.into_iter().map(|(t, v)| (t + b_offset, v)).collect::<Vec<_>>();
     let overlap_start = points_a[0].0.max(points_b[0].0);
     let overlap_end = points_a.last().unwrap().0.min(points_b.last().unwrap().0);
     if overlap_start >= overlap_end {
@@ -295,6 +379,7 @@ mod tests {
             x_is_time: true,
             x_unit: "s".into(),
             source_x_unit: "s".into(),
+            metadata: Default::default(),
         }
     }
 
@@ -307,6 +392,48 @@ mod tests {
         assert_eq!(va[0], 3.0);
         assert_eq!(vb[0], 0.0);
         assert!((fs - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn align_distinct_utc_triggers_instead_of_relative_clock_zero() {
+        let mut a = ch("a", (0..10).map(|i| i as f64).collect(), 0.1, 0.0);
+        let mut b = ch("b", (0..10).map(|i| i as f64 * 10.0).collect(), 0.1, 0.0);
+        a.metadata.trigger_time = Some("2026-12-07T10:00:00Z".into());
+        b.metadata.trigger_time = Some("2026-12-07T10:00:00.300Z".into());
+        let (va, vb, fs, t0) = align_pair_with_time(&a, &b).unwrap();
+        assert_eq!(va[0], 3.0);
+        assert_eq!(vb[0], 0.0);
+        assert_eq!(va.len(), 7);
+        assert!((t0 - 0.3).abs() < 1e-12);
+        assert_eq!(fs, 10.0);
+    }
+
+    #[test]
+    fn extract_segment_keeps_actual_clock_and_raw_samples() {
+        let mut a = ch("a", vec![1.0, 2.0, 3.0, 4.0], 1.0, 0.0);
+        a.x = XAxis::Explicit(vec![0.0, 1.0, 100.0, 101.0]);
+        a.metadata.trigger_time = Some("2026-12-07T10:00:00Z".into());
+        a.metadata.segments = vec![
+            Segment {
+                start: 0,
+                len: 2,
+                x0: 0.0,
+                add_time: 0.0,
+            },
+            Segment {
+                start: 2,
+                len: 2,
+                x0: 0.0,
+                add_time: 100.0,
+            },
+        ];
+        a.metadata.exact_integers = Some(ExactIntegers::Signed(vec![1, 2, 3, 4]));
+        let b = a.extract_segment(1).unwrap();
+        assert_eq!(b.values, vec![3.0, 4.0]);
+        assert_eq!(b.x_at(0), 100.0);
+        assert_eq!(b.x_at(1), 101.0);
+        assert_eq!(b.metadata.trigger_time, a.metadata.trigger_time);
+        assert_eq!(b.metadata.exact_integers, Some(ExactIntegers::Signed(vec![3, 4])));
     }
 
     #[test]

@@ -1,156 +1,142 @@
 //! Dekodierung der Binärdaten und Umrechnung in physikalische Werte.
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 
 use super::model::*;
 
-/// Liest die Rohwerte einer Komponente aus ihren Puffern (in Dateireihenfolge).
-pub fn read_component_raw(buf: &[u8], file: &ImcFile, comp: &Component, warnings: &mut Vec<String>, channel: &str) -> Result<(Vec<f64>, NumberFormat)> {
-    let cp = comp.cp.ok_or_else(|| {
-        anyhow::anyhow!(tr_fmt!(
-            "Kanal '{channel}': CP-Key (Zahlenformat) fehlt",
-            "Channel '{channel}': missing CP key (numeric format)"
-        ))
-    })?;
-    let fmt = NumberFormat::from_code(cp.number_format).ok_or_else(|| {
-        anyhow::anyhow!(
-            "{}",
-            tr_fmt!(
-                "Kanal '{channel}': Zahlenformat {} ({}) wird nicht unterstützt",
-                "Channel '{channel}': numeric format {} ({}) is not supported",
-                cp.number_format,
-                NumberFormat::describe(cp.number_format)
-            )
-        )
-    })?;
-    ensure!(
-        !comp.buffers.is_empty(),
-        tr_fmt!(
-            "Kanal '{channel}': Cb-Key (Pufferbeschreibung) fehlt",
-            "Channel '{channel}': missing Cb key (buffer description)"
-        )
-    );
+/// Decoded primary values plus lossless count and segment metadata.
+pub struct DecodedComponent {
+    pub values: Vec<f64>,
+    pub format: NumberFormat,
+    pub exact: Option<crate::data::metadata::ExactIntegers>,
+    pub segments: Vec<crate::data::metadata::Segment>,
+}
 
+/// Compatibility wrapper for diagnostic callers.
+pub fn read_component_raw(buf: &[u8], file: &ImcFile, comp: &Component, warnings: &mut Vec<String>, channel: &str) -> Result<(Vec<f64>, NumberFormat)> {
+    let decoded = read_component(buf, file, comp, warnings, channel)?;
+    Ok((decoded.values, decoded.format))
+}
+
+/// A CP offset is relative to the oldest valid byte. Distance is a gap AFTER
+/// each group, not an absolute stride (including when it exceeds group length).
+pub fn read_component(buf: &[u8], file: &ImcFile, comp: &Component, warnings: &mut Vec<String>, channel: &str) -> Result<DecodedComponent> {
+    use crate::data::metadata::{ExactIntegers, Segment};
+    let cp = comp.cp.context("missing CP key (numeric format)")?;
+    let fmt = NumberFormat::from_code(cp.number_format)
+        .with_context(|| format!("unsupported numeric format {} ({})", cp.number_format, NumberFormat::describe(cp.number_format)))?;
+    let buffers = if comp.buffers.iter().any(|b| b.buffer_ref == cp.buffer_ref) {
+        &comp.buffers
+    } else {
+        &file.buffers
+    };
+    let matching: Vec<_> = buffers.iter().filter(|b| b.buffer_ref == cp.buffer_ref).collect();
+    ensure!(!matching.is_empty(), "channel '{channel}': no Cb buffer matches CP reference {}", cp.buffer_ref);
+    ensure!(
+        cp.offset >= 0 && cp.distance_bytes >= 0 && cp.subsequent_samples >= 1,
+        "invalid CP offset/group/gap"
+    );
     let width = fmt.size();
     let elem_bytes = if cp.bytes == 0 { width } else { cp.bytes };
-    if elem_bytes < width {
-        bail!(tr_fmt!(
-            "Kanal '{channel}': CP gibt {elem_bytes} Byte/Wert an, Format {fmt:?} braucht {width}",
-            "Channel '{channel}': CP specifies {elem_bytes} bytes per sample, but {fmt:?} requires {width}"
-        ));
-    }
+    ensure!(elem_bytes >= width, "CP sample width {elem_bytes} is shorter than {fmt:?}");
     if elem_bytes != width {
-        warnings.push(tr_fmt!(
-            "Kanal '{channel}': {elem_bytes} Byte je Wert gespeichert, Format {fmt:?} nutzt {width} – überzählige Bytes ignoriert",
-            "Channel '{channel}': stored {elem_bytes} bytes per sample, but {fmt:?} uses {width}; extra bytes ignored"
+        warnings.push(format!(
+            "Channel '{channel}': {elem_bytes}-byte sample contains {width}-byte {fmt:?}; padding ignored"
         ));
     }
-    let little_endian = file.processor != 2; // 1 = Intel; 2 = Motorola (Big-Endian)
-
-    let multiplexed = cp.subsequent_samples > 1 || cp.distance_bytes > 0;
-    let multiplexing = if multiplexed {
-        warnings.push(tr_fmt!(
-            "Kanal '{channel}': verschachtelte Speicherung (Folgewerte {}, Abstand {} Byte) – bitte Werte gegenprüfen",
-            "Channel '{channel}': interleaved data ({} consecutive samples, {} byte stride); verify the values",
-            cp.subsequent_samples,
-            cp.distance_bytes
-        ));
-        let n_sub = usize::try_from(cp.subsequent_samples.max(1))?;
-        let block_len = n_sub
-            .checked_mul(elem_bytes)
-            .context(tr!("CP: Blockgröße zu groß", "CP: block size is too large"))?;
-        let dist = usize::try_from(cp.distance_bytes.max(0))?;
-        let stride = if dist >= block_len {
-            dist
-        } else {
-            block_len
-                .checked_add(dist)
-                .context(tr!("CP: Blockabstand zu groß", "CP: block stride is too large"))?
-        };
-        let offset = usize::try_from(cp.offset.max(0))?;
-        Some((offset, block_len, stride))
-    } else {
-        None
-    };
-
+    let offset = usize::try_from(cp.offset)?;
+    let group_bytes = usize::try_from(cp.subsequent_samples)?
+        .checked_mul(elem_bytes)
+        .context("CP group size overflow")?;
+    let stride = group_bytes.checked_add(usize::try_from(cp.distance_bytes)?).context("CP stride overflow")?;
+    let little_endian = file.processor != 2;
     let mut out = Vec::new();
-    for b in &comp.buffers {
-        let block = find_sample_block(file, b.sample_key_index).ok_or_else(|| {
-            anyhow::anyhow!(
-                "{}",
-                tr_fmt!(
-                    "Kanal '{channel}': CS-Key mit Index {} fehlt",
-                    "Channel '{channel}': missing CS key with index {}",
-                    b.sample_key_index
-                )
-            )
-        })?;
+    let mut unsigned = Vec::new();
+    let mut signed = Vec::new();
+    let mut segments = Vec::new();
+    for b in matching {
+        ensure!(b.x0.is_finite() && b.add_time.is_finite(), "non-finite Cb start position or AddTime");
+        let block = find_sample_block(file, b.sample_key_index).with_context(|| format!("missing CS block {}", b.sample_key_index))?;
         let available = buf
             .get(block.data_offset..)
             .and_then(|tail| tail.get(..block.data_len))
-            .and_then(|samples| samples.get(b.offset_in_cs..))
-            .with_context(|| {
-                tr_fmt!(
-                    "Kanal '{channel}': Pufferposition außerhalb des CS-Keys",
-                    "Channel '{channel}': buffer offset outside the CS key"
-                )
-            })?;
+            .and_then(|bytes| bytes.get(b.offset_in_cs..))
+            .context("buffer offset outside CS block")?;
         let size = b.size.min(available.len());
         if size < b.size {
-            warnings.push(tr_fmt!(
-                "Kanal '{channel}': Puffer ragt über das Ende des CS-Keys hinaus ({} statt {} Byte) – Datei unvollständig?",
-                "Channel '{channel}': buffer extends beyond the CS key ({} instead of {} bytes); incomplete file?",
-                size,
-                b.size
-            ));
+            warnings.push(format!("Channel '{channel}': truncated Cb buffer: {size}/{} bytes", b.size));
         }
+        ensure!(b.filled_bytes <= b.size, "Cb filled bytes exceed buffer size");
+        ensure!(size == 0 || b.offset_first_sample < b.size, "Cb ring offset outside buffer");
+        // Historical writers use zero consumed bytes for a full buffer.
+        let filled = if b.filled_bytes == 0 { size } else { b.filled_bytes.min(size) };
         let region = &available[..size];
-        let filled = if b.filled_bytes > 0 && b.filled_bytes <= size { b.filled_bytes } else { size };
-
-        // Ringpuffer: Daten beginnen bei offset_first_sample und laufen am Ende um
         let bytes: std::borrow::Cow<[u8]> = if b.offset_first_sample == 0 || size == 0 {
             std::borrow::Cow::Borrowed(&region[..filled])
         } else {
-            let off = b.offset_first_sample % size;
-            std::borrow::Cow::Owned((0..filled).map(|k| region[(off + k) % size]).collect())
+            ensure!(size == b.size, "cannot reconstruct truncated ring buffer");
+            let off = b.offset_first_sample;
+            std::borrow::Cow::Owned(region[off..].iter().chain(region[..off].iter()).copied().take(filled).collect())
         };
-
-        if let Some((offset, block_len, stride)) = multiplexing {
-            for block in bytes.get(offset..).unwrap_or_default().chunks(stride) {
-                let samples = &block[..block.len().min(block_len)];
-                out.extend(samples.chunks_exact(elem_bytes).map(|c| decode_value(&c[..width], fmt, little_endian)));
+        let start = out.len();
+        if let Some(data) = bytes.get(offset..) {
+            for group in data.chunks(stride) {
+                let selected = &group[..group.len().min(group_bytes)];
+                for sample in selected.chunks_exact(elem_bytes) {
+                    let mut raw = [0u8; 8];
+                    raw[..width].copy_from_slice(&sample[..width]);
+                    // CP.Mask denotes invalid analog bits, not a digital bit selector.
+                    if cp.mask != 0 && fmt.is_integer() && !comp.digital && fmt != NumberFormat::Digital16 {
+                        let mask = cp.mask as u64;
+                        for k in 0..width {
+                            let shift = if little_endian { k } else { width - 1 - k };
+                            raw[k] &= !((mask >> (8 * shift)) as u8);
+                        }
+                    }
+                    if fmt == NumberFormat::U64 {
+                        unsigned.push(if little_endian { u64::from_le_bytes(raw) } else { u64::from_be_bytes(raw) });
+                    } else if fmt == NumberFormat::I64 {
+                        signed.push(if little_endian { i64::from_le_bytes(raw) } else { i64::from_be_bytes(raw) });
+                    }
+                    out.push(decode_value(&raw[..width], fmt, little_endian));
+                }
             }
-        } else {
-            if !bytes.len().is_multiple_of(elem_bytes) {
-                warnings.push(tr_fmt!(
-                    "Kanal '{channel}': Puffergröße {} ist kein Vielfaches von {elem_bytes} Byte – Rest ignoriert",
-                    "Channel '{channel}': buffer size {} is not a multiple of {elem_bytes} bytes; trailing bytes ignored",
-                    bytes.len()
-                ));
-            }
-            out.extend(bytes.chunks_exact(elem_bytes).map(|c| decode_value(&c[..width], fmt, little_endian)));
         }
+        segments.push(Segment {
+            start,
+            len: out.len() - start,
+            x0: b.x0,
+            add_time: b.add_time,
+        });
     }
-
-    // Digitale Kanäle: optional einzelnes Bit über Maske extrahieren
-    if (comp.digital || fmt == NumberFormat::Digital16) && cp.mask > 0 && cp.mask < (1 << 16) {
-        let mask = cp.mask as u64;
-        for v in &mut out {
-            *v = if (*v as u64) & mask != 0 { 1.0 } else { 0.0 };
-        }
+    let exact = match fmt {
+        NumberFormat::U64 => Some(ExactIntegers::Unsigned(unsigned)),
+        NumberFormat::I64 => Some(ExactIntegers::Signed(signed)),
+        _ => None,
+    };
+    let loses_precision = match &exact {
+        Some(ExactIntegers::Unsigned(values)) => values.iter().any(|v| *v > (1u64 << 53)),
+        Some(ExactIntegers::Signed(values)) => values.iter().any(|v| v.unsigned_abs() > (1u64 << 53)),
+        _ => false,
+    };
+    if loses_precision {
+        warnings.push(format!(
+            "Channel '{channel}': 64-bit counts exceed exact f64 precision; original integers retained in metadata"
+        ));
     }
-    Ok((out, fmt))
+    Ok(DecodedComponent {
+        values: out,
+        format: fmt,
+        exact,
+        segments,
+    })
 }
 
 fn find_sample_block(file: &ImcFile, index: i64) -> Option<SampleBlock> {
-    file.sample_blocks
-        .iter()
-        .find(|s| s.index == index)
-        .or(if file.sample_blocks.len() == 1 { file.sample_blocks.first() } else { None })
-        .copied()
+    file.sample_blocks.iter().find(|s| s.index == index).copied()
 }
 
-fn decode_value(b: &[u8], fmt: NumberFormat, le: bool) -> f64 {
+pub(super) fn decode_value(b: &[u8], fmt: NumberFormat, le: bool) -> f64 {
     macro_rules! rd {
         ($t:ty, $n:expr) => {{
             let mut a = [0u8; $n];
@@ -167,6 +153,8 @@ fn decode_value(b: &[u8], fmt: NumberFormat, le: bool) -> f64 {
         NumberFormat::I32 => rd!(i32, 4),
         NumberFormat::F32 => rd!(f32, 4),
         NumberFormat::F64 => rd!(f64, 8),
+        NumberFormat::U64 => rd!(u64, 8),
+        NumberFormat::I64 => rd!(i64, 8),
         NumberFormat::U48 => {
             let mut v: u64 = 0;
             for i in 0..6 {

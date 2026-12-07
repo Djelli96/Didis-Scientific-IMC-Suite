@@ -25,7 +25,16 @@ use crate::demo;
 use crate::io::{self, Loaded};
 use crate::report::AnalysisOutput;
 
-const SHOTS: [&str; 6] = ["01_daten", "02_schwingung", "03_strom_spannung", "04_frequenz", "05_mechanik", "06_bericht"];
+const SHOTS: [&str; 8] = [
+    "01_daten",
+    "02_schwingung",
+    "03_strom_spannung",
+    "04_frequenz",
+    "05_mechanik",
+    "06_bericht",
+    "07_stromstoss",
+    "08_powercurve",
+];
 /// Frames, die vor dem Foto gewartet werden (Layout, Texturen, Diagrammgrenzen)
 const SETTLE_FRAMES: u32 = 12;
 
@@ -192,6 +201,33 @@ fn prepare(app: &mut App, step: usize) -> Result<()> {
             m.test_object = tr!("Antrieb A1, Lager B-Seite", "Drive A1, bearing on side B").into();
             m.author = "Didi".into();
             app.state.tab = Tab::Report;
+        }
+        6 => {
+            let mut ch = app.state.active_data().context("keine Datei")?.ds.channels[idx(app, "Strom L1")].clone();
+            ch.name = "Stromstoß 100 kHz".into();
+            ch.values = (0..8001)
+                .map(|i| {
+                    let distance = (i as f64 - 4000.0).abs();
+                    (1.0 - distance / 12.0).max(0.0) * 250.0
+                })
+                .collect();
+            ch.x = crate::data::XAxis::Uniform { x0: 0.0, dx: 0.00001 };
+            ch.metadata = Default::default();
+            let result = crate::analysis::pulse::analysis(
+                &ch,
+                crate::analysis::pulse::PulseOptions {
+                    range: Some((0.0395, 0.0405)),
+                    ..Default::default()
+                },
+            )?;
+            show(app, Tab::Electrical, vec![result]);
+        }
+        7 => {
+            let ds = &app.state.active_data().context("keine Datei")?.ds;
+            let x = ds.find("Strom L1").context("Strom fehlt")?;
+            let y = ds.find("Spannung L1").context("Spannung fehlt")?;
+            let result = crate::analysis::characteristic::analysis(x, y, 40)?;
+            show(app, Tab::Electrical, vec![result]);
         }
         _ => {}
     }

@@ -374,6 +374,7 @@ mod tests {
             x_is_time: true,
             x_unit: "s".into(),
             source_x_unit: "s".into(),
+            metadata: Default::default(),
         };
         let ds = Dataset {
             channels: vec![mk("a", sig(0.010)), mk("b", sig(0.0))],
@@ -398,6 +399,7 @@ mod tests {
             x_is_time: true,
             x_unit: "s".into(),
             source_x_unit: "s".into(),
+            metadata: Default::default(),
         };
         let mut b = a.clone();
         b.name = "b".into();

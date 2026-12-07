@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WiX v3 dialect for wixl on Linux. Native Windows builds use ScientificSuite.wxs (WiX 6). -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Didi's Scientific IMC Suite" Language="1033" Codepage="65001"
+           Manufacturer="Djelli96" Version="$(var.AppVersion)"
+           UpgradeCode="739EEC19-1C4D-4CB4-986D-7F85ADB1C6A5">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Didi's Scientific IMC Suite is already installed." />
+    <Media Id="1" Cabinet="ScientificSuite.cab" EmbedCab="yes" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Djelli96/Didis-Scientific-IMC-Suite" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLFOLDER" Name="Didi's Scientific IMC Suite">
+          <Component Id="Application" Guid="612BC9F4-7878-49F3-8A26-2BE55D855DAA" Win64="yes">
+            <File Id="ScientificSuiteExe" Source="$(var.SourceDir)/scientific_suite.exe" KeyPath="no" />
+            <Shortcut Id="ScientificSuiteShortcut" Directory="ProgramMenuFolder"
+                      Name="Didi's Scientific IMC Suite" Target="[#ScientificSuiteExe]"
+                      WorkingDirectory="INSTALLFOLDER" Advertise="no" />
+            <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Application" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+          <Component Id="Diagnostics" Guid="546C0102-1DF6-4159-A5C1-FAEC9C27642E" Win64="yes">
+            <File Id="DiagnosticsExe" Source="$(var.SourceDir)/imc-info.exe" />
+            <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Diagnostics" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+          <Component Id="Converter" Guid="16494EA6-7B7B-48AD-86D9-A0B730FE1789" Win64="yes">
+            <File Id="ConverterExe" Source="$(var.SourceDir)/imc_convert.exe" />
+            <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Converter" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+          <Component Id="Documentation" Guid="B3EDB504-D72E-4208-A5B9-D5089199EC43" Win64="yes">
+            <File Id="Readme" Source="$(var.SourceDir)/README.md" />
+            <File Id="License" Source="$(var.SourceDir)/LICENSE" />
+            <File Id="ThirdPartyNotices" Source="$(var.SourceDir)/THIRD_PARTY_NOTICES.md" />
+            <File Id="ThirdPartyLicenses" Source="$(var.SourceDir)/THIRD_PARTY_LICENSES.txt" />
+            <File Id="FormatSupport" Source="$(var.SourceDir)/FORMAT_SUPPORT.md" />
+            <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Documentation" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="ScientificSuite" Title="Didi's Scientific IMC Suite" Level="1">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="Diagnostics" />
+      <ComponentRef Id="Converter" />
+      <ComponentRef Id="Documentation" />
+    </Feature>
+  </Product>
+</Wix>

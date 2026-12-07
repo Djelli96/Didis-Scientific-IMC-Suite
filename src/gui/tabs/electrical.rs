@@ -3,13 +3,15 @@
 
 use eframe::egui;
 
-use super::{aligned_pair, channel_hint, int, primary, run_tip, secondary, section};
+use super::{aligned_pair, channel_hint, int, num, primary, run_tip, secondary, section};
 use crate::analysis::electrical;
 use crate::analysis::quantity::{self, Quantity};
 use crate::gui::app::App;
 use crate::gui::state::LogLevel;
 
 pub fn params(ui: &mut egui::Ui, app: &mut App) {
+    pulse_controls(ui, app);
+    curve_controls(ui, app);
     channel_hint(
         ui,
         app,
@@ -115,4 +117,76 @@ fn power_action(app: &mut App) {
         );
     }
     app.analyze(tr!("Leistung", "Power"), move || Ok(vec![electrical::power_analysis(&u, &i)?]));
+}
+
+fn pulse_controls(ui: &mut egui::Ui, app: &mut App) {
+    use crate::analysis::pulse::{self, PeakMode, PulseOptions};
+    ui.horizontal_wrapped(|ui| {
+        section(ui, tr!("Schnelle Stromstöße", "Fast current pulses"));
+        egui::ComboBox::from_id_salt("pulse-mode")
+            .selected_text(match app.state.p.pulse_mode {
+                PeakMode::Absolute => "|Peak|",
+                PeakMode::Positive => "+Peak",
+                PeakMode::Negative => "−Peak",
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut app.state.p.pulse_mode, PeakMode::Absolute, "|Peak|");
+                ui.selectable_value(&mut app.state.p.pulse_mode, PeakMode::Positive, "+Peak");
+                ui.selectable_value(&mut app.state.p.pulse_mode, PeakMode::Negative, "−Peak");
+            });
+        num(ui, tr!("Grundwert", "Baseline"), &mut app.state.p.pulse_baseline, -1e12..=1e12, 0.1, "");
+        num(
+            ui,
+            tr!("Breite bei Anteil", "Width fraction"),
+            &mut app.state.p.pulse_fraction,
+            0.01..=0.99,
+            0.01,
+            "",
+        );
+        ui.checkbox(&mut app.state.p.pulse_limit_range, tr!("Zeitbereich begrenzen", "Limit time range"));
+        if app.state.p.pulse_limit_range {
+            num(ui, tr!("Von", "From"), &mut app.state.p.pulse_start, -1e12..=1e12, 0.000001, "s");
+            num(ui, tr!("Bis", "To"), &mut app.state.p.pulse_end, -1e12..=1e12, 0.000001, "s");
+        }
+        if run_tip(
+            ui,
+            tr!("Peak im Diagramm", "Peak on chart"),
+            tr!(
+                "Gemessener Spitzenwert mit Zeitpunkt, Pulsbreite und I²t. Originalsamples vor jeder Anzeige-Reduzierung.",
+                "Measured peak with time, pulse width and I²t. Original samples are used before plot thinning."
+            ),
+        ) && let Some(ds) = app.state.dataset()
+            && let Some(ch) = ds.channels.get(app.state.primary).cloned()
+        {
+            let p = &app.state.p;
+            let options = PulseOptions {
+                range: p.pulse_limit_range.then_some((p.pulse_start, p.pulse_end)),
+                mode: p.pulse_mode,
+                baseline: p.pulse_baseline,
+                fraction: p.pulse_fraction,
+            };
+            app.analyze(tr!("Stromstoß", "Current pulse"), move || Ok(vec![pulse::analysis(&ch, options)?]));
+        }
+    });
+}
+
+fn curve_controls(ui: &mut egui::Ui, app: &mut App) {
+    ui.horizontal_wrapped(|ui| {
+        section(ui, "Powercurve / XY");
+        ui.label(tr!("X = Zweitkanal · Y = Hauptkanal", "X = secondary channel · Y = primary channel"));
+        int(ui, tr!("Klassen", "Bins"), &mut app.state.p.curve_bins, 2..=200);
+        if run_tip(
+            ui,
+            tr!("Kennlinie zeichnen", "Plot characteristic curve"),
+            tr!(
+                "Messpunktwolke und Klassenmittel mit Min/Max, z. B. Leistung über Drehzahl oder Windgeschwindigkeit.",
+                "Measured scatter and bin averages with min/max, e.g. power versus speed or wind speed."
+            ),
+        ) && let Some(ds) = app.state.dataset()
+            && let (Some(x), Some(y)) = (ds.channels.get(app.state.secondary).cloned(), ds.channels.get(app.state.primary).cloned())
+        {
+            let n = app.state.p.curve_bins;
+            app.analyze("Powercurve / XY", move || Ok(vec![crate::analysis::characteristic::analysis(&x, &y, n)?]));
+        }
+    });
 }

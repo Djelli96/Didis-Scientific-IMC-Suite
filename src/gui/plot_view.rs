@@ -31,9 +31,9 @@ fn axis_fmt(log: bool) -> impl Fn(GridMark, &std::ops::RangeInclusive<f64>) -> S
 
 /// Reihenfarben (Tableau 10) – jede Kurve und jede Markierungsgruppe eigene Farbe.
 const PALETTE: [Color32; 10] = [
-    Color32::from_rgb(31, 119, 180),
-    Color32::from_rgb(255, 127, 14),
-    Color32::from_rgb(44, 160, 44),
+    Color32::from_rgb(0, 83, 166),
+    Color32::from_rgb(211, 37, 48),
+    Color32::from_rgb(0, 128, 88),
     Color32::from_rgb(214, 39, 40),
     Color32::from_rgb(148, 103, 189),
     Color32::from_rgb(140, 86, 75),
@@ -58,6 +58,18 @@ fn color(c: plotters::style::RGBColor) -> Color32 {
 
 /// Zeigt ein Diagramm. `id` muss innerhalb der Ansicht eindeutig sein.
 pub fn show(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Textures, height: f32) {
+    egui::Frame::new()
+        .fill(Color32::WHITE)
+        .stroke(egui::Stroke::new(1.0, Color32::from_gray(188)))
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            ui.style_mut().visuals = egui::Visuals::light();
+            ui.style_mut().visuals.extreme_bg_color = Color32::from_rgb(250, 251, 252);
+            show_inner(ui, spec, id, textures, height);
+        });
+}
+
+fn show_inner(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Textures, height: f32) {
     ui.label(egui::RichText::new(spec.title()).strong());
     match spec {
         PlotSpec::Xy {
@@ -73,6 +85,8 @@ pub fn show(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Texture
             let (lx, ly) = (*log_x, *log_y);
             let mut plot = Plot::new(id.to_string())
                 .height(height)
+                .set_margin_fraction(egui::vec2(0.025, 0.12))
+                .y_axis_min_width(64.0)
                 .x_axis_label(x_label.clone())
                 .y_axis_label(y_label.clone())
                 .x_axis_formatter(axis_fmt(lx))
@@ -91,7 +105,14 @@ pub fn show(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Texture
                             .collect();
                     match s.style {
                         SeriesStyle::Line => pu.line(Line::new(s.name.clone(), PlotPoints::from(pts)).color(col).width(1.5)),
-                        SeriesStyle::Points => pu.points(Points::new(s.name.clone(), PlotPoints::from(pts)).color(col).radius(3.0)),
+                        SeriesStyle::Points => {
+                            if pts.len() == 1 {
+                                pu.text(
+                                    Text::new("", PlotPoint::new(pts[0][0], pts[0][1]), egui::RichText::new(&s.name).color(col)).anchor(egui::Align2::LEFT_TOP),
+                                );
+                            }
+                            pu.points(Points::new(s.name.clone(), PlotPoints::from(pts)).color(col).radius(4.0));
+                        }
                         SeriesStyle::Bars | SeriesStyle::Stems => {
                             let mut xs: Vec<f64> = pts.iter().map(|p| p[0]).collect();
                             xs.sort_by(|a, b| a.total_cmp(b));

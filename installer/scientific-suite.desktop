@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Didi's Scientific IMC Suite
+GenericName=Measurement analysis
+GenericName[de]=Messdatenauswertung
+Comment=IMC measurements, current pulse peaks and scientific analysis
+Comment[de]=IMC-Messdaten, Stromstoß-Peaks und wissenschaftliche Auswertung
+Exec=scientific-suite
+Icon=scientific-suite
+Terminal=false
+Categories=Science;Engineering;DataVisualization;
+StartupNotify=true

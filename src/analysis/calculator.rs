@@ -201,15 +201,63 @@ impl Ctx<'_> {
     fn channel(&mut self, name: &str) -> Result<Val> {
         let lname = name.to_lowercase();
         if let Some(ch) = self.ds.find(name).or_else(|| self.ds.find_loose(name)) {
+            ensure!(!ch.is_empty(), "Channel '{}': no samples for calculation", ch.name);
+            if let XAxis::Explicit(x) = &ch.x {
+                ensure!(
+                    x.len() == ch.len() && x.iter().all(|v| v.is_finite()),
+                    "Channel '{}': invalid X coordinates",
+                    ch.name
+                );
+            } else if let XAxis::Uniform { dx, x0 } = ch.x {
+                ensure!(
+                    dx.is_finite() && x0.is_finite() && (!ch.x_is_time || dx > 0.0),
+                    "Channel '{}': invalid X axis",
+                    ch.name
+                );
+            }
             let Some(base) = &self.base else {
                 self.base = Some(ch.clone());
                 return Ok(Val::V(ch.values.clone()));
             };
-            let same = ch.len() == base.len() && ch.x == base.x;
+            ensure!(
+                ch.x_is_time == base.x_is_time && ch.x_unit == base.x_unit,
+                "Channels '{}' and '{}' have incompatible X units",
+                base.name,
+                ch.name
+            );
+            // Metadata in legacy JSON may carry the common trigger on Dataset.
+            let clock_channel = |channel: &Channel| {
+                let mut metadata = channel.metadata.for_derived_channel(false);
+                metadata.trigger_time = metadata.trigger_time.or_else(|| self.ds.trigger_time.clone());
+                // trigger_time_offset only reads the clock metadata: avoid copying
+                // full ADC/sample arrays merely to resolve the legacy fallback.
+                Channel {
+                    name: channel.name.clone(),
+                    unit: String::new(),
+                    comment: String::new(),
+                    values: Vec::new(),
+                    x: XAxis::Uniform { dx: 1.0, x0: 0.0 },
+                    x_is_time: true,
+                    x_unit: "s".into(),
+                    source_x_unit: "s".into(),
+                    metadata,
+                }
+            };
+            let offset = if ch.x_is_time {
+                crate::data::trigger_time_offset(&clock_channel(base), &clock_channel(ch))?
+            } else {
+                0.0
+            };
+            let same = ch.len() == base.len() && ch.x == base.x && offset == 0.0;
             if same {
                 return Ok(Val::V(ch.values.clone()));
             }
-            let xs = ch.x_values();
+            let xs: Vec<_> = ch.x_values().into_iter().map(|x| x + offset).collect();
+            ensure!(
+                xs.iter().all(|x| x.is_finite()) && xs.windows(2).all(|p| p[1] > p[0]),
+                "Channel '{}': interpolation requires a strictly increasing finite X axis",
+                ch.name
+            );
             Ok(Val::V(
                 base.x_values()
                     .iter()
@@ -377,6 +425,11 @@ pub fn compute(ds: &Dataset, formula: &str, name: &str, unit: &str) -> Result<Ch
         x_is_time: base.x_is_time,
         x_unit: base.x_unit.clone(),
         source_x_unit: base.source_x_unit.clone(),
+        metadata: {
+            let mut metadata = base.metadata.for_derived_channel(true);
+            metadata.trigger_time = metadata.trigger_time.or_else(|| ds.trigger_time.clone());
+            metadata
+        },
     })
 }
 
@@ -394,6 +447,7 @@ mod tests {
             x_is_time: true,
             x_unit: "s".into(),
             source_x_unit: "ms".into(),
+            metadata: Default::default(),
         }
     }
 
@@ -415,5 +469,56 @@ mod tests {
         assert_eq!(c.values, vec![2.0, -4.0, -2.0]);
         assert!(compute(&ds, "foo + 1", "x", "").is_err());
         assert!(compute(&ds, "1 + 2", "x", "").is_err());
+    }
+
+    #[test]
+    fn calculation_aligns_independent_trigger_clocks_and_keeps_base_metadata() {
+        let mut a = ch("a", vec![1.0, 2.0, 3.0, 4.0]);
+        a.metadata.group = 17;
+        a.metadata.segments.push(crate::data::Segment {
+            start: 0,
+            len: 4,
+            x0: 0.0,
+            add_time: 0.0,
+        });
+        a.metadata.exact_integers = Some(crate::data::ExactIntegers::Signed(vec![1, 2, 3, 4]));
+        a.metadata.properties.insert("factor".into(), "10".into());
+        let mut b = ch("b", vec![10.0, 20.0, 30.0, 40.0]);
+        b.metadata.trigger_time = Some("2026-12-07T10:00:00.001Z".into());
+        let dataset = Dataset {
+            channels: vec![a, b],
+            trigger_time: Some("2026-12-07T10:00:00Z".into()),
+            ..Default::default()
+        };
+        let derived = compute(&dataset, "a+b", "sum", "V").unwrap();
+        assert!(derived.values[0].is_nan());
+        assert_eq!(&derived.values[1..], &[12.0, 23.0, 34.0]);
+        assert_eq!(derived.metadata.group, 17);
+        assert_eq!(derived.metadata.trigger_time, dataset.trigger_time);
+        assert_eq!(derived.metadata.segments.len(), 1);
+        assert!(derived.metadata.exact_integers.is_none());
+        assert!(derived.metadata.properties.is_empty());
+    }
+
+    #[test]
+    fn empty_secondary_channel_is_an_error_and_spatial_axes_ignore_utc_offsets() {
+        let dataset = Dataset {
+            channels: vec![ch("a", vec![1.0, 2.0]), ch("b", Vec::new())],
+            ..Default::default()
+        };
+        assert!(compute(&dataset, "a+b", "sum", "V").is_err());
+        let mut a = ch("a", vec![1.0, 2.0]);
+        let mut b = ch("b", vec![10.0, 20.0]);
+        for channel in [&mut a, &mut b] {
+            channel.x_is_time = false;
+            channel.x_unit = "m".into();
+        }
+        a.metadata.trigger_time = Some("2026-12-07T10:00:00Z".into());
+        b.metadata.trigger_time = Some("2026-12-07T11:00:00Z".into());
+        let dataset = Dataset {
+            channels: vec![a, b],
+            ..Default::default()
+        };
+        assert_eq!(compute(&dataset, "a+b", "sum", "V").unwrap().values, vec![11.0, 22.0]);
     }
 }

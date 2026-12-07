@@ -27,19 +27,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 no_data(ui, app);
                 return;
             }
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                match tab {
-                    Tab::Time => timedomain::params(ui, app),
-                    Tab::Frequency => frequency::params(ui, app),
-                    Tab::Filter => filter::params(ui, app),
-                    Tab::Correlation => correlation::params(ui, app),
-                    Tab::Vibration => vibration::params(ui, app),
-                    Tab::Electrical => electrical::params(ui, app),
-                    Tab::Mechanics => mechanics::params(ui, app),
-                    Tab::Data | Tab::Report => {}
-                }
-            });
+            egui::CollapsingHeader::new(tr!("Einstellungen und Analysefunktionen", "Settings and analysis functions"))
+                .id_salt(("analysis-settings", tab as u8))
+                .default_open(app.state.results.is_empty())
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    match tab {
+                        Tab::Time => timedomain::params(ui, app),
+                        Tab::Frequency => frequency::params(ui, app),
+                        Tab::Filter => filter::params(ui, app),
+                        Tab::Correlation => correlation::params(ui, app),
+                        Tab::Vibration => vibration::params(ui, app),
+                        Tab::Electrical => electrical::params(ui, app),
+                        Tab::Mechanics => mechanics::params(ui, app),
+                        Tab::Data | Tab::Report => {}
+                    }
+                });
             ui.add_space(4.0);
             egui::ScrollArea::vertical().id_salt("results").auto_shrink([false, false]).show(ui, |ui| {
                 results::show(ui, &mut app.state, &mut app.textures);
@@ -54,8 +57,8 @@ pub fn no_data(ui: &mut egui::Ui, app: &mut App) {
         ui.heading(tr!("Noch keine Messdaten geladen", "No measurement data loaded"));
         ui.add_space(8.0);
         ui.label(tr!(
-            "imc-RAW (.raw/.dat), CSV/TXT oder Excel öffnen – oder einfach ins Fenster ziehen.",
-            "Open an imc RAW (.raw/.dat), CSV/TXT or Excel file, or drop it into this window."
+            "IMC2/IMC3, CSV, Excel, JSON, HDF5 oder Parquet öffnen – oder ins Fenster ziehen.",
+            "Open IMC2/IMC3, CSV, Excel, JSON, HDF5 or Parquet files, or drop them here."
         ));
         ui.add_space(12.0);
         if ui.button(RichText::new(tr!("📂 Datei öffnen …", "📂 Open file …")).size(16.0)).clicked() {

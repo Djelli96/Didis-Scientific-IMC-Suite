@@ -10,11 +10,21 @@ pub struct Fields<'a> {
     data: &'a [u8],
     pos: usize,
     key: &'static str,
+    codepage: Option<&'a str>,
 }
 
 impl<'a> Fields<'a> {
     pub fn new(data: &'a [u8], key: &'static str) -> Self {
-        Self { data, pos: 0, key }
+        Self {
+            data,
+            pos: 0,
+            key,
+            codepage: None,
+        }
+    }
+
+    pub fn encoded(data: &'a [u8], key: &'static str, codepage: Option<&'a str>) -> Self {
+        Self { data, pos: 0, key, codepage }
     }
 
     pub fn at_end(&self) -> bool {
@@ -85,7 +95,21 @@ impl<'a> Fields<'a> {
         if self.pos < self.data.len() && self.data[self.pos] == b',' {
             self.pos += 1;
         }
-        Ok(decode_text(bytes))
+        Ok(decode_text_codepage(bytes, self.codepage))
+    }
+
+    /// Fixed-size binary field followed by an optional delimiter.
+    pub fn binary(&mut self, len: usize) -> Result<&'a [u8]> {
+        let bytes = self
+            .data
+            .get(self.pos..)
+            .and_then(|b| b.get(..len))
+            .ok_or_else(|| anyhow!("{}: binary field exceeds key length", self.key))?;
+        self.pos += len;
+        if self.data.get(self.pos) == Some(&b',') {
+            self.pos += 1;
+        }
+        Ok(bytes)
     }
 
     /// Optionales Zahlenfeld (für Felder, die nur in neueren Versionen existieren).
@@ -121,6 +145,31 @@ pub fn decode_text(bytes: &[u8]) -> String {
         Ok(s) => s.to_string(),
         Err(_) => encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(),
     }
+}
+
+/// Respect an explicit NL codepage, even when its bytes happen to form UTF-8.
+pub fn decode_text_codepage(bytes: &[u8], codepage: Option<&str>) -> String {
+    let Some(codepage) = codepage.filter(|s| !s.is_empty() && *s != "0") else {
+        return decode_text(bytes);
+    };
+    codepage_encoding(codepage).unwrap_or(encoding_rs::WINDOWS_1252).decode(bytes).0.into_owned()
+}
+
+pub fn codepage_encoding(codepage: &str) -> Option<&'static encoding_rs::Encoding> {
+    let label = match codepage.trim() {
+        "65001" => "utf-8".to_owned(),
+        "1200" => "utf-16le".to_owned(),
+        "1201" => "utf-16be".to_owned(),
+        "932" => "shift_jis".to_owned(),
+        "936" => "gbk".to_owned(),
+        "949" => "euc-kr".to_owned(),
+        "950" => "big5".to_owned(),
+        "20127" => "us-ascii".to_owned(),
+        "28591" => "iso-8859-1".to_owned(),
+        value if value.bytes().all(|b| b.is_ascii_digit()) => format!("windows-{value}"),
+        value => value.to_owned(),
+    };
+    encoding_rs::Encoding::for_label(label.as_bytes())
 }
 
 #[cfg(test)]

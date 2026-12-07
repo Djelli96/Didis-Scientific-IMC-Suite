@@ -180,6 +180,7 @@ fn make_channel(name: &str, unit: &str, values: Vec<f64>, x: XAxis) -> Channel {
         x_is_time: true,
         x_unit: "s".into(),
         source_x_unit: "s".into(),
+        metadata: Default::default(),
     }
 }
 

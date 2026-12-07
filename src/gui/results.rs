@@ -50,6 +50,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
             for s in &r.summary {
                 ui.label(format!("• {s}"));
             }
+            for (i, p) in r.plots.iter().enumerate() {
+                ui.add_space(6.0);
+                plot_view::show(ui, p, &format!("g{generation}-r{k}-p{i}"), textures, 390.0);
+            }
             for (i, t) in r.tables.iter().enumerate() {
                 let title = if t.title.is_empty() {
                     tr_fmt!("Tabelle {}", "Table {}", i + 1)
@@ -58,12 +62,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, textures: &mut Textures) {
                 };
                 egui::CollapsingHeader::new(RichText::new(tr_fmt!("{title} ({} Zeilen)", "{title} ({} rows)", t.rows.len())).strong())
                     .id_salt(format!("g{generation}-r{k}-t{i}"))
-                    .default_open(!state.compact_results && (i == 0 || t.rows.len() <= 12))
+                    .default_open(!state.compact_results && r.plots.is_empty())
                     .show(ui, |ui| table_grid(ui, t, &format!("g{generation}-r{k}-grid{i}")));
-            }
-            for (i, p) in r.plots.iter().enumerate() {
-                ui.add_space(6.0);
-                plot_view::show(ui, p, &format!("g{generation}-r{k}-p{i}"), textures, 300.0);
             }
         });
         ui.add_space(8.0);

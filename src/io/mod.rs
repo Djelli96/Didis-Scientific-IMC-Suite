@@ -7,7 +7,12 @@
 //! Signale erzeugt.
 
 pub mod excel;
+pub mod export;
+pub mod hdf5;
 pub mod imc;
+pub mod imc3;
+pub mod parquet;
+pub mod raw_export;
 pub mod tabular;
 pub mod text;
 
@@ -31,7 +36,31 @@ pub fn load(path: &Path) -> Result<Loaded> {
         return Ok(Loaded::Table(excel::read_excel(path)?));
     }
 
+    if matches!(ext.as_str(), "h5" | "hdf5" | "hdf") {
+        return Ok(Loaded::Dataset(hdf5::read_file(path)?, Vec::new()));
+    }
+    if ext == "parquet" {
+        return Ok(Loaded::Dataset(parquet::read_file(path)?, Vec::new()));
+    }
+    if ext == "json" {
+        return Ok(Loaded::Dataset(export::read_json(path)?, Vec::new()));
+    }
     let bytes = std::fs::read(path).with_context(|| tr_fmt!("Datei '{}' kann nicht gelesen werden", "Could not read file '{}'", path.display()))?;
+    if bytes.starts_with(b"PAR1") {
+        return Ok(Loaded::Dataset(parquet::read_file(path)?, Vec::new()));
+    }
+    if bytes.starts_with(b"\x89HDF\r\n\x1a\n") {
+        return Ok(Loaded::Dataset(hdf5::read_file(path)?, Vec::new()));
+    }
+    if imc3::looks_like_imc3(&bytes) {
+        let (mut ds, reports) = imc3::read_bytes(&bytes).context("IMC3 import failed")?;
+        ds.source = path.to_path_buf();
+        if ds.channels.len() == 1 && (ds.channels[0].name.is_empty() || ds.channels[0].name == "channel") {
+            ds.channels[0].name = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        }
+        export::validate_dataset(&ds)?;
+        return Ok(Loaded::Dataset(ds, reports));
+    }
     if imc::keys::looks_like_imc(&bytes) {
         let (mut ds, reports) = imc::read_bytes(&bytes).context(tr!("IMC-RAW-Datei konnte nicht gelesen werden", "Could not read the IMC RAW file"))?;
         ds.source = path.to_path_buf();

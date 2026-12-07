@@ -190,11 +190,22 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
 }
 
 fn velocity_channel(app: &mut App) {
-    let Some(revision) = app.state.active_data().map(|d| d.revision.clone()) else {
-        return;
+    let Some(data) = app.state.active_data() else { return };
+    let revision = data.revision.clone();
+    let Some(source) = data.ds.channels.get(app.state.primary) else { return };
+    let source_grid = match source.x {
+        XAxis::Uniform { dx, x0 } => Some((dx, x0, source.len())),
+        XAxis::Explicit(_) => None,
     };
+    let mut metadata = source.metadata.for_derived_channel(true);
+    metadata.trigger_time = metadata.trigger_time.or_else(|| data.ds.trigger_time.clone());
     let (f1, f2) = (app.state.p.f_low, app.state.p.f_high);
     let Some(s) = primary(app) else { return };
+    // Signal preparation can trim missing endpoints or replace an overridden
+    // sample grid. Original segment indexes then no longer address this output.
+    if source_grid.is_none_or(|(dx, x0, len)| dx != 1.0 / s.fs || x0 != s.t0 || len != s.values.len()) {
+        metadata.segments.clear();
+    }
     app.spawn(tr_fmt!("Geschwindigkeit aus {}", "Velocity from {}", s.name), move || {
         let v = norms::velocity_mm_s(&s, f1, f2)?;
         let channel = Channel {
@@ -212,6 +223,7 @@ fn velocity_channel(app: &mut App) {
             x_is_time: true,
             x_unit: "s".into(),
             source_x_unit: "s".into(),
+            metadata,
         };
         Ok(Output::NewChannel {
             revision,

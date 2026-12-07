@@ -394,6 +394,7 @@ mod tests {
             x_is_time,
             x_unit: x_unit.into(),
             source_x_unit: x_unit.into(),
+            metadata: Default::default(),
         };
         let data = Dataset {
             channels: vec![channel("Zeitkanal", "s", true), channel("Spektrum", "Hz", false)],

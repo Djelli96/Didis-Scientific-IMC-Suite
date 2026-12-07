@@ -3,12 +3,14 @@
 
 pub mod anomaly;
 pub mod calculator;
+pub mod characteristic;
 pub mod correlation;
 pub mod electrical;
 pub mod events;
 pub mod fatigue;
 pub mod frequency;
 pub mod norms;
+pub mod pulse;
 pub mod quality;
 pub mod quantity;
 pub mod statistics;
@@ -34,7 +36,38 @@ pub struct Signal {
 }
 
 impl Signal {
+    pub(crate) fn validate_time_axis(ch: &Channel, has_rate_override: bool) -> anyhow::Result<()> {
+        if let crate::data::XAxis::Explicit(x) = &ch.x {
+            anyhow::ensure!(x.len() == ch.len(), "Channel '{}': X/Y lengths differ", ch.name);
+            anyhow::ensure!(x.iter().all(|v| v.is_finite()), "Channel '{}': non-finite X coordinates", ch.name);
+            if !has_rate_override {
+                let regular = x.windows(2).next().is_none_or(|first| {
+                    let step = first[1] - first[0];
+                    step.is_finite()
+                        && step > 0.0
+                        && x.windows(2).all(|pair| {
+                            let dt = pair[1] - pair[0];
+                            // Relative tolerance plus coordinate rounding at large origins.
+                            let tolerance = step.abs() * 1e-6 + pair[0].abs().max(pair[1].abs()) * f64::EPSILON * 4.0;
+                            dt.is_finite() && dt > 0.0 && (dt - step).abs() <= tolerance
+                        })
+                });
+                anyhow::ensure!(
+                    regular,
+                    "{}",
+                    tr_fmt!(
+                        "Kanal '{}': ungleichmäßige Zeitachse oder Segmentlücke. Für äquidistante Analysen zuerst die Aufnahmesegmente aufteilen; eine manuelle Abtastrate überschreibt die ursprünglichen Zeitabstände ausdrücklich.",
+                        "Channel '{}': nonuniform time axis or acquisition gap. Split acquisition segments before uniform-sampling analysis; a manual sample-rate override explicitly replaces the original intervals.",
+                        ch.name
+                    )
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn from_channel(ch: &Channel, fs_override: Option<f64>) -> anyhow::Result<Self> {
+        Self::validate_time_axis(ch, fs_override.is_some())?;
         let fs = fs_override.or(ch.sample_rate()).ok_or_else(|| {
             anyhow::anyhow!(tr_fmt!(
                 "Kanal '{}': Abtastrate unbekannt – bitte in der Kopfzeile manuell setzen",
@@ -140,6 +173,7 @@ mod tests {
             x_is_time: true,
             x_unit: "s".into(),
             source_x_unit: "s".into(),
+            metadata: Default::default(),
         };
         let sig = Signal::from_channel(&channel, None).unwrap();
         assert_eq!(sig.time(), [2.25, 2.5, 2.75, 3.0]);
@@ -150,5 +184,27 @@ mod tests {
 
         let overridden = Signal::from_channel(&channel, Some(2.0)).unwrap();
         assert_eq!(overridden.time(), [2.5, 3.0, 3.5, 4.0]);
+    }
+
+    #[test]
+    fn uniform_dsp_rejects_acquisition_gaps_unless_rate_is_explicitly_overridden() {
+        let mut channel = Channel {
+            name: "segmented".into(),
+            unit: "A".into(),
+            comment: String::new(),
+            values: vec![0.0, 1.0, 2.0, 3.0],
+            x: XAxis::Explicit(vec![0.0, 1.0, 100.0, 101.0]),
+            x_is_time: true,
+            x_unit: "s".into(),
+            source_x_unit: "s".into(),
+            metadata: Default::default(),
+        };
+        assert!(Signal::from_channel(&channel, None).is_err());
+        let overridden = Signal::from_channel(&channel, Some(1.0)).unwrap();
+        assert_eq!(overridden.time(), vec![0.0, 1.0, 2.0, 3.0]);
+        channel.x = XAxis::Explicit(vec![0.0, 0.1, 0.2, 0.3]);
+        assert!(Signal::from_channel(&channel, None).is_ok());
+        channel.x = XAxis::Explicit(vec![0.0]);
+        assert!(Signal::from_channel(&channel, Some(1.0)).is_err());
     }
 }

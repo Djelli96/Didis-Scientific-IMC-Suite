@@ -86,8 +86,16 @@ pub fn decimate_minmax(x: &[f64], y: &[f64], max_points: usize) -> (Vec<f64>, Ve
         if s >= e {
             continue;
         }
-        let (mut imin, mut imax) = (s, s);
-        for i in s..e {
+        let Some(first) = (s..e).find(|&i| y[i].is_finite() && x[i].is_finite()) else {
+            xs.push(x[s]);
+            ys.push(f64::NAN);
+            continue;
+        };
+        let (mut imin, mut imax) = (first, first);
+        for i in first..e {
+            if !y[i].is_finite() || !x[i].is_finite() {
+                continue;
+            }
             if y[i] < y[imin] {
                 imin = i;
             }
@@ -96,11 +104,24 @@ pub fn decimate_minmax(x: &[f64], y: &[f64], max_points: usize) -> (Vec<f64>, Ve
             }
         }
         let (a, b2) = if imin <= imax { (imin, imax) } else { (imax, imin) };
+        // Preserve gaps around/between extrema instead of drawing a false bridge.
+        if (s..a).any(|i| !y[i].is_finite() || !x[i].is_finite()) {
+            xs.push(x[s]);
+            ys.push(f64::NAN);
+        }
         xs.push(x[a]);
         ys.push(y[a]);
         if b2 != a {
+            if (a + 1..b2).any(|i| !y[i].is_finite() || !x[i].is_finite()) {
+                xs.push(x[b2]);
+                ys.push(f64::NAN);
+            }
             xs.push(x[b2]);
             ys.push(y[b2]);
+        }
+        if (b2 + 1..e).any(|i| !y[i].is_finite() || !x[i].is_finite()) {
+            xs.push(x[e - 1]);
+            ys.push(f64::NAN);
         }
     }
     (xs, ys)
@@ -120,4 +141,17 @@ pub fn interp(xq: f64, xs: &[f64], ys: &[f64]) -> f64 {
     let j = xs.partition_point(|&v| v <= xq);
     let (x0, x1, y0, y1) = (xs[j - 1], xs[j], ys[j - 1], ys[j]);
     if x1 > x0 { y0 + (y1 - y0) * (xq - x0) / (x1 - x0) } else { y0 }
+}
+
+#[cfg(test)]
+mod display_tests {
+    use super::*;
+    #[test]
+    fn first_missing_sample_does_not_hide_single_sample_current_spike() {
+        let x: Vec<_> = (0..10).map(|i| i as f64).collect();
+        let (xs, ys) = decimate_minmax(&x, &[f64::NAN, 0.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 4);
+        assert_eq!(xs.len(), ys.len());
+        assert!(ys.contains(&100.0));
+        assert!(ys.iter().any(|v| v.is_nan()));
+    }
 }
