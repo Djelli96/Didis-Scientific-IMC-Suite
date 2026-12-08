@@ -6,7 +6,14 @@ Die IMC Scientific Suite ist eine native Rust-Desktopanwendung für Messdaten au
 
 **Vom Python-Prototyp zur Rust-Anwendung:** Ausgangspunkt war ein Python-Programm mit rund **20.000 Zeilen Code**. Mit Unterstützung von **OpenAI Codex** und **Anthropic Claude** wurde die Implementierung überarbeitet und als native Rust-Desktopanwendung neu umgesetzt. Die veröffentlichte Desktopanwendung benötigt keine Python-Laufzeit.
 
-Öffentlich zugängliche Projekte dienten als technische Referenzen für Formatdetails, Optimierung und Gegenprüfungen: [RecordEvolution/IMCtermite](https://github.com/RecordEvolution/IMCtermite), der [IMCtermite-Fork von jgoedeke](https://github.com/jgoedeke/IMCtermite), [ImcFamosFile](https://github.com/Apollo3zehn/ImcFamosFile) und [FamosIMC3-Converter](https://github.com/Hartwich/FamosIMC3-Converter). Referenzstände, Lizenzen und mitgelieferte Abhängigkeiten sind in den [Drittanbieterhinweisen](THIRD_PARTY_NOTICES.md) dokumentiert.
+**Dank an die Referenzprojekte.** Die Arbeit ihrer Autorinnen, Autoren und Mitwirkenden war eine wichtige Grundlage für Formatabgleich, Optimierung und Tests der Rust-Implementierung:
+
+- **[RecordEvolution/IMCtermite](https://github.com/RecordEvolution/IMCtermite):** IMC2-Feldbelegung und Vergleichsmessungen.
+- **[jgoedeke/IMCtermite](https://github.com/jgoedeke/IMCtermite):** Referenz für strukturierte IMC3-Mehrkanaldateien, RN1/RC5 und explizite XY-Achsen.
+- **[Apollo3zehn/ImcFamosFile](https://github.com/Apollo3zehn/ImcFamosFile):** Komponenten- und Kanalzuordnung, Metadaten, komplexe Felder und RAW-Schreibmodell.
+- **[Hartwich/FamosIMC3-Converter](https://github.com/Hartwich/FamosIMC3-Converter):** öffentlich dokumentierte IMC3-Blöcke und HDF5-Interoperabilität.
+
+Referenzstände, Lizenzen und mitgelieferte Abhängigkeiten sind in den [Drittanbieterhinweisen](THIRD_PARTY_NOTICES.md) dokumentiert.
 
 [Download v0.9.5](https://github.com/Djelli96/IMCScientificSuite/releases/tag/v0.9.5) · [Datenformate](#datenformate) · [Prüfprofile](#prüfprofile-und-serienvergleich) · [English](#english)
 
@@ -159,7 +166,7 @@ Die Suite steht unter [Apache-2.0](LICENSE). Die Rust-Formatmodule sind eigenst�
 
 **IMC Scientific Suite v0.9.5** is a native Rust desktop application for measurement analysis, signal processing and reproducible test reports. Its German and English interface separates **Measurements**, **Analysis** and **Report**.
 
-The project started as a Python program of around **20,000 lines of code** and was reworked and rebuilt as a native Rust desktop application with help from **OpenAI Codex** and **Anthropic Claude**. IMCtermite and other public projects served as technical references for format compatibility, optimization and cross-checks. See the [third-party notices](THIRD_PARTY_NOTICES.md) for attribution and licensing details.
+The project started as a Python program of around **20,000 lines of code** and was reworked and rebuilt as a native Rust desktop application with help from **OpenAI Codex** and **Anthropic Claude**. Thanks to the contributors to **RecordEvolution/IMCtermite**, **jgoedeke/IMCtermite**, **Apollo3zehn/ImcFamosFile** and **Hartwich/FamosIMC3-Converter**. Their work served as technical references for format compatibility, optimization and cross-checks. See the [third-party notices](THIRD_PARTY_NOTICES.md) for attribution and licensing details.
 
 - Work with supported IMC2/IMC3 recordings, spreadsheets, WAV, JSON, HDF5 and Parquet.
 - Inspect sampled peaks, cursor differences, pulse width, charge and I²t; make XY curves, spectra, transfer functions, order maps and Rainflow matrices.
