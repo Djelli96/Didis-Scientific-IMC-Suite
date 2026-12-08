@@ -42,6 +42,7 @@ pub struct Channel {
 
 impl Channel {
     /// Old files may only contain a localized provenance prefix.
+    #[cfg(feature = "gui")]
     pub(crate) fn is_derived(&self) -> bool {
         self.metadata.derivation.is_some()
             || ["berechnet:", "gefiltert:", "calculated:", "filtered:"]

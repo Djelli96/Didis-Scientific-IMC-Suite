@@ -166,13 +166,16 @@ pub fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> anyhow::Result<Vec<f64>> 
         anyhow::ensure!(a[piv][col].abs() > 1e-300, tr!("Gleichungssystem singulär", "System of equations is singular"));
         a.swap(col, piv);
         b.swap(col, piv);
-        for r in col + 1..n {
-            let f = a[r][col] / a[col][col];
+        let (completed, pending) = a[..n].split_at_mut(col + 1);
+        let pivot_row = &completed[col];
+        let pivot_rhs = b[col];
+        for (row, rhs) in pending.iter_mut().zip(&mut b[col + 1..]) {
+            let f = row[col] / pivot_row[col];
             if f != 0.0 {
-                for c in col..n {
-                    a[r][c] -= f * a[col][c];
+                for (value, pivot) in row[col..n].iter_mut().zip(&pivot_row[col..n]) {
+                    *value -= f * pivot;
                 }
-                b[r] -= f * b[col];
+                *rhs -= f * pivot_rhs;
             }
         }
     }

@@ -41,10 +41,11 @@ mod tests {
             })
             .collect();
         let e = envelope(&x);
-        for i in 100..900 {
-            let t = i as f64 / fs;
+        for (offset, &sample) in e[100..900].iter().enumerate() {
+            let index = 100 + offset;
+            let t = index as f64 / fs;
             let expect = 1.0 + 0.5 * (2.0 * std::f64::consts::PI * 5.0 * t).cos();
-            assert!((e[i] - expect).abs() < 0.01);
+            assert!((sample - expect).abs() < 0.01);
         }
     }
 }

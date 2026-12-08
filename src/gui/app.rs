@@ -253,7 +253,7 @@ impl App {
                     }
                 }
                 Ok(Output::NewChannel { revision, channel, result }) => {
-                    let Some(name) = self.state.append_channel(&revision, channel) else {
+                    let Some(name) = self.state.append_channel(&revision, *channel) else {
                         self.state.log(
                             LogLevel::Warn,
                             tr_fmt!(
@@ -629,15 +629,14 @@ impl eframe::App for App {
                 }
                 if self.state.tab == Tab::Data && self.state.active.is_some() {
                     ui.separator();
-                    if ui.button(tr!("Stromstoß / Peak", "Current pulse / peak")).clicked() {
-                        if let Some(ds) = self.state.dataset()
-                            && let Some(ch) = ds.channels.get(self.state.primary).cloned()
-                        {
-                            self.state.tab = Tab::Electrical;
-                            self.analyze(tr!("Stromstoß", "Current pulse"), move || {
-                                Ok(vec![crate::analysis::pulse::analysis(&ch, Default::default())?])
-                            });
-                        }
+                    if ui.button(tr!("Stromstoß / Peak", "Current pulse / peak")).clicked()
+                        && let Some(ds) = self.state.dataset()
+                        && let Some(ch) = ds.channels.get(self.state.primary).cloned()
+                    {
+                        self.state.tab = Tab::Electrical;
+                        self.analyze(tr!("Stromstoß", "Current pulse"), move || {
+                            Ok(vec![crate::analysis::pulse::analysis(&ch, Default::default())?])
+                        });
                     }
                     if ui.button(tr!("Kennlinie / XY", "Power curve / XY")).clicked() {
                         self.state.tab = Tab::Electrical;

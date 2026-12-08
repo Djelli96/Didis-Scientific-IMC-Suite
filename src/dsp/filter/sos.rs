@@ -99,9 +99,10 @@ mod tests {
             .collect();
         let sos = design(4, Prototype::Butterworth, Band::Lowpass(50.0), fs).unwrap();
         let y = sosfiltfilt(&sos, &x).unwrap();
-        for i in 200..1800 {
-            let expect = (2.0 * PI * 5.0 * i as f64 / fs).sin();
-            assert!((y[i] - expect).abs() < 0.01, "i={i} y={} e={expect}", y[i]);
+        for (offset, &sample) in y[200..1800].iter().enumerate() {
+            let index = 200 + offset;
+            let expect = (2.0 * PI * 5.0 * index as f64 / fs).sin();
+            assert!((sample - expect).abs() < 0.01, "i={index} y={sample} e={expect}");
         }
     }
 

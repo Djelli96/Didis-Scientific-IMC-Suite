@@ -263,7 +263,7 @@ fn tacho_action(app: &mut App) {
         };
         Ok(Output::NewChannel {
             revision,
-            channel,
+            channel: Box::new(channel),
             result: Some(out),
         })
     });
@@ -320,7 +320,7 @@ fn calc_action(app: &mut App) {
         }
         Ok(Output::NewChannel {
             revision,
-            channel,
+            channel: Box::new(channel),
             result: Some(out),
         })
     });

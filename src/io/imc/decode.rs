@@ -88,9 +88,9 @@ pub fn read_component(buf: &[u8], file: &ImcFile, comp: &Component, warnings: &m
                     // CP.Mask denotes invalid analog bits, not a digital bit selector.
                     if cp.mask != 0 && fmt.is_integer() && !comp.digital && fmt != NumberFormat::Digital16 {
                         let mask = cp.mask as u64;
-                        for k in 0..width {
+                        for (k, byte) in raw[..width].iter_mut().enumerate() {
                             let shift = if little_endian { k } else { width - 1 - k };
-                            raw[k] &= !((mask >> (8 * shift)) as u8);
+                            *byte &= !((mask >> (8 * shift)) as u8);
                         }
                     }
                     if fmt == NumberFormat::U64 {

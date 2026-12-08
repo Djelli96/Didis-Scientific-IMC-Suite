@@ -123,7 +123,7 @@ pub fn render_rgb(spec: &PlotSpec, w: u32, h: u32) -> Result<Vec<u8>> {
 
 /// „Schöne“ Teilstriche (1-2-5-Raster) im Bereich [lo, hi].
 pub fn nice_ticks(lo: f64, hi: f64, target: usize) -> Vec<f64> {
-    if !(hi > lo) || !lo.is_finite() || !hi.is_finite() {
+    if hi.partial_cmp(&lo) != Some(std::cmp::Ordering::Greater) || !lo.is_finite() || !hi.is_finite() {
         return vec![lo];
     }
     let raw = (hi - lo) / target.max(2) as f64;

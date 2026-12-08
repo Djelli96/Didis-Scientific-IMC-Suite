@@ -109,9 +109,10 @@ mod tests {
         let n = 4000;
         let a: Vec<f64> = (0..n).map(|i| 10.0 * (w * i as f64 / fs).sin()).collect();
         let v = integrate_frequency_domain(&a, fs, 2.0, 500.0);
-        for i in 1000..3000 {
-            let expect = -10.0 / w * (w * i as f64 / fs).cos();
-            assert!((v[i] - expect).abs() < 0.002, "i={i}: {} vs {expect}", v[i]);
+        for (offset, &sample) in v[1000..3000].iter().enumerate() {
+            let index = 1000 + offset;
+            let expect = -10.0 / w * (w * index as f64 / fs).cos();
+            assert!((sample - expect).abs() < 0.002, "i={index}: {sample} vs {expect}");
         }
     }
 }

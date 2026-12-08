@@ -30,7 +30,7 @@ pub enum Output {
     /// Neuer Kanal für die Datenversion, aus der er berechnet wurde.
     NewChannel {
         revision: Arc<()>,
-        channel: Channel,
+        channel: Box<Channel>,
         result: Option<AnalysisOutput>,
     },
     Exported(PathBuf),

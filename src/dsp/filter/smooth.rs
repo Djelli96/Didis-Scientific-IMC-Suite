@@ -129,9 +129,9 @@ fn fit_weights(pos: &[f64], poly: usize, at: f64) -> Result<Vec<f64>> {
     // Normalengleichungen: (AᵀA) β = Aᵀ  → Gewichte = v(at)ᵀ (AᵀA)⁻¹ Aᵀ
     let mut ata = vec![vec![0.0; m]; m];
     for &tv in &t {
-        for r in 0..m {
-            for cc in 0..m {
-                ata[r][cc] += tv.powi((r + cc) as i32);
+        for (r, row) in ata.iter_mut().enumerate() {
+            for (cc, value) in row.iter_mut().enumerate() {
+                *value += tv.powi((r + cc) as i32);
             }
         }
     }

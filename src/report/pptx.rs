@@ -26,7 +26,21 @@ struct Slide {
     image: Option<usize>,
 }
 
-fn text_box(id: u32, name: &str, x0: i64, y0: i64, w: i64, h: i64, paras: &str, anchor: &str) -> String {
+struct TextBoxBounds {
+    x0: i64,
+    y0: i64,
+    w: i64,
+    h: i64,
+}
+
+impl TextBoxBounds {
+    fn new(x0: i64, y0: i64, w: i64, h: i64) -> Self {
+        Self { x0, y0, w, h }
+    }
+}
+
+fn text_box(id: u32, name: &str, bounds: TextBoxBounds, paras: &str, anchor: &str) -> String {
+    let TextBoxBounds { x0, y0, w, h } = bounds;
     format!(
         r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x0}" y="{y0}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="{anchor}"><a:normAutofit/></a:bodyPr><a:lstStyle/>{paras}</p:txBody></p:sp>"#,
         x(name)
@@ -63,10 +77,7 @@ fn frame(title: &str, number: usize, body: &str) -> String {
     s.push_str(&text_box(
         2,
         tr!("Titel", "Title"),
-        MARGIN,
-        300_000,
-        SW - 2 * MARGIN,
-        640_000,
+        TextBoxBounds::new(MARGIN, 300_000, SW - 2 * MARGIN, 640_000),
         &p(title, 2600, true, ACCENT),
         "b",
     ));
@@ -75,10 +86,7 @@ fn frame(title: &str, number: usize, body: &str) -> String {
     s.push_str(&text_box(
         90,
         tr!("Fußzeile", "Footer"),
-        MARGIN,
-        SH - 380_000,
-        SW - 2 * MARGIN,
-        250_000,
+        TextBoxBounds::new(MARGIN, SH - 380_000, SW - 2 * MARGIN, 250_000),
         &format!(
             r#"<a:p><a:pPr algn="r"/><a:r><a:rPr lang="{}" sz="1000" dirty="0"><a:solidFill><a:srgbClr val="808080"/></a:solidFill></a:rPr><a:t>{} · {number}</a:t></a:r></a:p>"#,
             tr!("de-DE", "en-US"),
@@ -176,10 +184,7 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
     s.push_str(&text_box(
         3,
         "App",
-        800_000,
-        700_000,
-        SW - 1_600_000,
-        400_000,
+        TextBoxBounds::new(800_000, 700_000, SW - 1_600_000, 400_000),
         &p(APP_NAME, 1600, true, "BFD3EE"),
         "t",
     ));
@@ -187,16 +192,19 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
     if !data.meta.subtitle.trim().is_empty() {
         tp.push_str(&p(&data.meta.subtitle, 2000, false, "DCE6F2"));
     }
-    s.push_str(&text_box(4, tr!("Titel", "Title"), 800_000, 2_000_000, SW - 1_600_000, 1_900_000, &tp, "b"));
+    s.push_str(&text_box(
+        4,
+        tr!("Titel", "Title"),
+        TextBoxBounds::new(800_000, 2_000_000, SW - 1_600_000, 1_900_000),
+        &tp,
+        "b",
+    ));
     let meta: String = data.meta.rows().iter().map(|(k, v)| p(&format!("{k}: {v}"), 1400, false, "FFFFFF")).collect();
     if !meta.is_empty() {
         s.push_str(&text_box(
             5,
             tr!("Angaben", "Details"),
-            800_000,
-            4_250_000,
-            SW - 1_600_000,
-            1_800_000,
+            TextBoxBounds::new(800_000, 4_250_000, SW - 1_600_000, 1_800_000),
             &meta,
             "t",
         ));
@@ -224,7 +232,11 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
         let n = slides.len() + 1;
         let contents = tr!("Inhalt", "Contents");
         slides.push(Slide {
-            xml: frame(contents, n, &text_box(10, contents, MARGIN, 1_250_000, SW - 2 * MARGIN, 4_900_000, &body, "t")),
+            xml: frame(
+                contents,
+                n,
+                &text_box(10, contents, TextBoxBounds::new(MARGIN, 1_250_000, SW - 2 * MARGIN, 4_900_000), &body, "t"),
+            ),
             image: None,
         });
     }
@@ -248,7 +260,13 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
             if k == 1 && t.rows.len() > 2 * ROWS_PER_SLIDE {
                 let remaining = t.rows.len() - 2 * ROWS_PER_SLIDE;
                 let note = tr_fmt!("… und {remaining} weitere", "… and {remaining} more");
-                body.push_str(&text_box(11, &note, MARGIN, 5_950_000, SW - 2 * MARGIN, 320_000, &bullet(&note, 1400), "t"));
+                body.push_str(&text_box(
+                    11,
+                    &note,
+                    TextBoxBounds::new(MARGIN, 5_950_000, SW - 2 * MARGIN, 320_000),
+                    &bullet(&note, 1400),
+                    "t",
+                ));
             }
             slides.push(Slide {
                 xml: frame(&title, n, &body),
@@ -276,10 +294,7 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
                         body.push_str(&text_box(
                             10,
                             tr!("Kernaussagen", "Key findings"),
-                            MARGIN,
-                            1_250_000,
-                            half - 200_000,
-                            4_800_000,
+                            TextBoxBounds::new(MARGIN, 1_250_000, half - 200_000, 4_800_000),
                             &bullets,
                             "t",
                         ));
@@ -293,10 +308,7 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
                         body.push_str(&text_box(
                             10,
                             tr!("Kernaussagen", "Key findings"),
-                            MARGIN,
-                            1_250_000,
-                            SW - 2 * MARGIN,
-                            4_800_000,
+                            TextBoxBounds::new(MARGIN, 1_250_000, SW - 2 * MARGIN, 4_800_000),
                             &bullets,
                             "t",
                         ));
@@ -325,10 +337,7 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
                     b.push_str(&text_box(
                         12,
                         tr!("Hinweis", "Note"),
-                        MARGIN,
-                        SH - 700_000,
-                        SW - 2 * MARGIN,
-                        250_000,
+                        TextBoxBounds::new(MARGIN, SH - 700_000, SW - 2 * MARGIN, 250_000),
                         &p(
                             &tr_fmt!(
                                 "… {} weitere Zeilen im PDF-, Word- und Excel-Bericht",

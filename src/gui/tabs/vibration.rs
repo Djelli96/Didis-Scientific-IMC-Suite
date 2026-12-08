@@ -239,7 +239,7 @@ fn velocity_channel(app: &mut App) {
         };
         Ok(Output::NewChannel {
             revision,
-            channel,
+            channel: Box::new(channel),
             result: None,
         })
     });

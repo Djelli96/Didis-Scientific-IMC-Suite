@@ -377,7 +377,7 @@ fn filter_action(app: &mut App) {
         }
         Ok(Output::NewChannel {
             revision,
-            channel,
+            channel: Box::new(channel),
             result: Some(result),
         })
     });
@@ -439,7 +439,7 @@ fn resampling_action(app: &mut App) {
         }
         Ok(Output::NewChannel {
             revision,
-            channel: result.channel,
+            channel: Box::new(result.channel),
             result: Some(report),
         })
     });

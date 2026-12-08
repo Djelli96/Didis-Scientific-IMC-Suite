@@ -359,7 +359,14 @@ mod tests {
         out
     }
 
-    fn component(out: &mut Vec<u8>, index: i64, reference: i64, code: i64, width: usize, offset: usize, size: usize, name: &str) {
+    struct SampleStorage {
+        width: usize,
+        offset: usize,
+        size: usize,
+    }
+
+    fn component(out: &mut Vec<u8>, index: i64, reference: i64, code: i64, storage: SampleStorage, name: &str) {
+        let SampleStorage { width, offset, size } = storage;
         key(out, "CC", 1, format!("{index},1").as_bytes());
         key(out, "CP", 1, format!("{reference},{width},{code},{},0,0,1,0", width * 8).as_bytes());
         key(out, "Cb", 1, format!("1,0,{reference},1,{offset},{size},0,{size},1,0,0,").as_bytes());
@@ -376,12 +383,12 @@ mod tests {
     #[test]
     fn multi_y_and_multiple_cn_bindings_are_retained_with_component_timing() {
         let mut out = start(1, 3);
-        component(&mut out, 1, 1, 4, 2, 0, 4, "first");
+        component(&mut out, 1, 1, 4, SampleStorage { width: 2, offset: 0, size: 4 }, "first");
         key(&mut out, "CN", 1, b"0,0,0,5,alias");
-        component(&mut out, 1, 2, 4, 2, 4, 4, "second");
+        component(&mut out, 1, 2, 4, SampleStorage { width: 2, offset: 4, size: 4 }, "second");
         key(&mut out, "CD", 1, b"2,1,2,ms");
         key(&mut out, "NT", 1, b"1,1,2026,1,2,3");
-        component(&mut out, 1, 3, 4, 2, 8, 4, "third");
+        component(&mut out, 1, 3, 4, SampleStorage { width: 2, offset: 8, size: 4 }, "third");
         samples(&mut out, &[1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0]);
         let (ds, _) = read_bytes(&out).unwrap();
         assert_eq!(ds.channels.len(), 4);
@@ -395,8 +402,8 @@ mod tests {
     fn complex_components_are_preserved_and_never_used_as_abscissa() {
         for kind in 4..=6 {
             let mut out = start(kind, 2);
-            component(&mut out, 1, 1, 4, 2, 0, 4, "complex");
-            component(&mut out, 2, 2, 4, 2, 4, 4, "");
+            component(&mut out, 1, 1, 4, SampleStorage { width: 2, offset: 0, size: 4 }, "complex");
+            component(&mut out, 2, 2, 4, SampleStorage { width: 2, offset: 4, size: 4 }, "");
             samples(&mut out, &[1, 0, 2, 0, 30, 0, 40, 0]);
             let (ds, _) = read_bytes(&out).unwrap();
             let ch = &ds.channels[0];
@@ -413,7 +420,7 @@ mod tests {
             key(&mut out, "CF", 2, b"2");
             key(&mut out, "CG", 1, b"1,1,1");
             key(&mut out, "CD", 1, b"1,1,1,s");
-            component(&mut out, 1, 1, code, 8, 0, 8, "exact");
+            component(&mut out, 1, 1, code, SampleStorage { width: 8, offset: 0, size: 8 }, "exact");
             samples(&mut out, &raw);
             let (ds, _) = read_bytes(&out).unwrap();
             let expected = if code == 12 {
@@ -568,7 +575,7 @@ mod tests {
         );
         key(&mut out, "CG", 1, b"1,1,1");
         key(&mut out, "CD", 1, b"1,1,1,s");
-        component(&mut out, 1, 1, 4, 2, 0, 2, "");
+        component(&mut out, 1, 1, 4, SampleStorage { width: 2, offset: 0, size: 2 }, "");
         key(&mut out, "CN", 1, b"7,0,0,4,\xd2\xe5\xf1\xf2,0,");
         key(&mut out, "NE", 1, b"rule");
         samples(&mut out, &[1, 0]);
@@ -597,7 +604,18 @@ mod tests {
             .is_none()
         );
         let mut out = start(1, 1);
-        component(&mut out, 1, 1, 4, 2, usize::MAX, 2, "invalid");
+        component(
+            &mut out,
+            1,
+            1,
+            4,
+            SampleStorage {
+                width: 2,
+                offset: usize::MAX,
+                size: 2,
+            },
+            "invalid",
+        );
         samples(&mut out, &[0, 0]);
         assert!(read_bytes(&out).is_err());
     }

@@ -58,8 +58,10 @@ fn imc3_rc5_payload_marker_bytes_are_samples() {
     rc5(&mut bytes, &payload);
     let (dataset, _) = imc3::read_bytes(&bytes).unwrap();
     let expected: Vec<f64> = payload
-        .chunks_exact(4)
-        .map(|p| f32::from_le_bytes(p.try_into().unwrap()) as f64 * 2.0 - 1.0)
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&sample| f32::from_le_bytes(sample) as f64 * 2.0 - 1.0)
         .collect();
     assert_eq!(dataset.channels[0].values, expected);
 }

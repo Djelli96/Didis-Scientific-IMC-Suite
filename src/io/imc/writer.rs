@@ -89,7 +89,8 @@ impl ImcBuilder {
             }
             key(&mut out, "NT", 1, b"7,12,2026,10,30,15.250");
 
-            let mut comps: Vec<(i64, Vec<u8>, usize, i64, i64, f64, f64, bool, String, usize)> = Vec::new();
+            type ComponentBytes = (i64, Vec<u8>, usize, i64, i64, f64, f64, bool, String, usize);
+            let mut comps: Vec<ComponentBytes> = Vec::new();
             let (b, w, f, bits) = c.data.bytes();
             comps.push((1, b, w, f, bits, c.factor, c.offset, c.transform, c.unit.clone(), c.ring_offset_bytes));
             if let Some((xv, xu)) = &c.x_data {

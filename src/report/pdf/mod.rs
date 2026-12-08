@@ -45,6 +45,9 @@ impl Font {
     }
 }
 
+type ContentsEntry = (u8, String, usize);
+type CompletedLayout = (Vec<PageContent>, Vec<Image>, Vec<ContentsEntry>);
+
 struct Layout {
     pages: Vec<PageContent>,
     ops: Vec<u8>,
@@ -52,7 +55,7 @@ struct Layout {
     images: Vec<Image>,
     y: f64,
     /// (Ebene, Text, Seitenindex) für das Inhaltsverzeichnis
-    toc: Vec<(u8, String, usize)>,
+    toc: Vec<ContentsEntry>,
 }
 
 impl Layout {
@@ -78,7 +81,7 @@ impl Layout {
         self.y = TOP;
     }
 
-    fn finish(mut self) -> (Vec<PageContent>, Vec<Image>, Vec<(u8, String, usize)>) {
+    fn finish(mut self) -> CompletedLayout {
         if !self.ops.is_empty() {
             self.new_page();
         }

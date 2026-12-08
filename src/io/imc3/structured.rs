@@ -613,7 +613,11 @@ impl Descriptor {
         let x = self.x.as_ref().map(Component::format).transpose()?;
         let width = y.size() + x.map_or(0, NumberFormat::size);
         let len = total_length(self);
-        ensure!(len % width == 0, "IMC3 payload size does not match component widths for channel {}", self.id);
+        ensure!(
+            len.is_multiple_of(width),
+            "IMC3 payload size does not match component widths for channel {}",
+            self.id
+        );
         Ok(Encoding { y, x, samples: len / width })
     }
 

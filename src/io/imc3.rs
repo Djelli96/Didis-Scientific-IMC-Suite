@@ -165,8 +165,7 @@ fn axis(block: Option<&Block<'_>>, label: &str, ch: &mut Channel) -> Result<(f64
     );
     let unit = block.bytes[24..]
         .split(|b| *b < 0x20 || *b == 0x7f)
-        .filter(|s| !s.is_empty())
-        .next_back()
+        .rfind(|s| !s.is_empty())
         .map(text)
         .unwrap_or_default();
     ch.metadata.properties.insert(format!("{label}delta"), delta.to_string());
@@ -248,16 +247,14 @@ fn read_legacy(bytes: &[u8]) -> Result<(Dataset, Vec<ChannelReport>)> {
     ensure!(!(rc && rn), "IMC3 mixed RC5/RN1 payloads are not a verified layout");
     for block in blocks.iter().filter(|b| (b.marker == b"|RC5" && b.bytes.len() > 16) || b.marker == b"|RN1") {
         let payload = &block.bytes[if block.marker == b"|RC5" { 16 } else { 4 }..];
+        let (samples, remainder) = payload.as_chunks::<4>();
         ensure!(
-            payload.len() % 4 == 0,
+            remainder.is_empty(),
             "IMC3 sample payload has {} bytes, not a multiple of float32 size",
             payload.len()
         );
-        ch.values.extend(
-            payload
-                .chunks_exact(4)
-                .map(|p| f32::from_le_bytes(p.try_into().expect("four-byte chunk")) as f64 * scale + offset),
-        );
+        ch.values
+            .extend(samples.iter().map(|&sample| f32::from_le_bytes(sample) as f64 * scale + offset));
     }
     ensure!(!ch.values.is_empty(), "IMC3 contains no usable sample payload");
     let time_scale = units::time_unit_to_seconds(&x_unit);
