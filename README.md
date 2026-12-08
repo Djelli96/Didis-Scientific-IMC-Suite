@@ -1,5 +1,9 @@
 # IMC Scientific Suite
 
+> **Unabhängiges Projekt:** Ich, der Entwickler dieser Anwendung, und die IMC Scientific Suite stehen in keiner geschäftlichen, organisatorischen oder sonstigen Verbindung zur imc Test & Measurement GmbH. Die Suite ist kein offizielles imc-Produkt und wird von imc weder entwickelt noch unterstützt oder empfohlen. Die Bezeichnungen imc und FAMOS dienen hier ausschließlich der Beschreibung der unterstützten Messdaten und Formate.
+>
+> **Independent project:** The developer and IMC Scientific Suite are not affiliated with imc Test & Measurement GmbH. This is not an official imc product and is not developed, supported or endorsed by imc. The names imc and FAMOS are used only to describe supported measurement data and formats.
+
 **Messdaten öffnen, Signale analysieren und Prüfergebnisse nachvollziehbar dokumentieren.**
 
 Die IMC Scientific Suite ist eine native Rust-Desktopanwendung für Messdaten aus imc/FAMOS sowie für Tabellen und offene Austauschformate. Sie verbindet interaktive Kurven, Signal- und Schwingungsanalyse, automatisierte Grenzwertprüfung und Berichtsexport in einer Anwendung. Die Oberfläche lässt sich zwischen Deutsch und Englisch umschalten.
