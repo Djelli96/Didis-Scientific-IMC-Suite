@@ -158,15 +158,28 @@ pub struct BearingFrequencies {
 }
 
 impl BearingGeometry {
-    pub fn frequencies(&self, shaft_hz: f64) -> BearingFrequencies {
+    pub fn frequencies(&self, shaft_hz: f64) -> Result<BearingFrequencies> {
+        ensure!(
+            self.rolling_elements.is_finite()
+                && self.rolling_elements > 0.0
+                && self.ball_diameter.is_finite()
+                && self.ball_diameter > 0.0
+                && self.pitch_diameter.is_finite()
+                && self.pitch_diameter > self.ball_diameter
+                && (0.0..90.0).contains(&self.contact_angle_deg),
+            tr!(
+                "Ungültige Lagergeometrie: Z > 0, D > d > 0 und 0° ≤ α < 90° erforderlich",
+                "Invalid bearing geometry: requires Z > 0, D > d > 0, and 0° ≤ α < 90°"
+            )
+        );
         let r = self.ball_diameter / self.pitch_diameter * self.contact_angle_deg.to_radians().cos();
         let z = self.rolling_elements;
-        BearingFrequencies {
+        Ok(BearingFrequencies {
             ftf: shaft_hz / 2.0 * (1.0 - r),
             bpfo: z * shaft_hz / 2.0 * (1.0 - r),
             bpfi: z * shaft_hz / 2.0 * (1.0 + r),
             bsf: self.pitch_diameter / (2.0 * self.ball_diameter) * shaft_hz * (1.0 - r * r),
-        }
+        })
     }
 }
 
@@ -187,7 +200,14 @@ pub fn envelope_spectrum(sig: &Signal, band: (f64, f64), shaft_hz: Option<f64>, 
     let sp = frequency::spectrum(&env, sig.fs, Window::Hann, 0);
     // nur bis zur oberen Bandgrenze sinnvoll (Hüllkurve ist schmalbandig)
     let fmax = (f2 - f1).min(sig.fs / 2.0);
-    let keep = sp.freq.iter().take_while(|f| **f <= fmax).count().max(2);
+    let keep = sp.freq.iter().take_while(|f| **f <= fmax).count().min(sp.freq.len()).min(sp.amp.len());
+    ensure!(
+        keep >= 2,
+        tr!(
+            "Das Hüllkurvenspektrum enthält im gewählten Band zu wenige Frequenzpunkte",
+            "The envelope spectrum has too few frequency bins in the selected band"
+        )
+    );
     let freq = sp.freq[..keep].to_vec();
     let amp = sp.amp[..keep].to_vec();
     let u = sig.unit.as_str();
@@ -214,7 +234,7 @@ pub fn envelope_spectrum(sig: &Signal, band: (f64, f64), shaft_hz: Option<f64>, 
     out.tables.push(Table::key_values(tr!("Hüllkurve", "Envelope"), kv));
 
     if let (Some(fr), Some(geo)) = (shaft_hz, bearing) {
-        let bf = geo.frequencies(fr);
+        let bf = geo.frequencies(fr)?;
         // Untergrund: Median des Hüllkurvenspektrums
         let mut sorted = amp.clone();
         sorted.sort_by(|a, b| a.total_cmp(b));
@@ -788,9 +808,46 @@ mod tests {
             pitch_diameter: 39.04,
             contact_angle_deg: 0.0,
         };
-        let f = g.frequencies(1.0);
+        let f = g.frequencies(1.0).unwrap();
         assert!((f.bpfo - 3.585).abs() < 0.01, "{}", f.bpfo);
         assert!((f.bpfi - 5.415).abs() < 0.01, "{}", f.bpfi);
+    }
+
+    #[test]
+    fn bearing_geometry_rejects_nonphysical_parameters() {
+        let valid = BearingGeometry {
+            rolling_elements: 8.0,
+            ball_diameter: 7.0,
+            pitch_diameter: 39.0,
+            contact_angle_deg: 0.0,
+        };
+        for invalid in [
+            BearingGeometry {
+                rolling_elements: 0.0,
+                ..valid
+            },
+            BearingGeometry { ball_diameter: 0.0, ..valid },
+            BearingGeometry { pitch_diameter: 7.0, ..valid },
+            BearingGeometry {
+                contact_angle_deg: 90.0,
+                ..valid
+            },
+        ] {
+            assert!(invalid.frequencies(50.0).is_err());
+        }
+    }
+
+    #[test]
+    fn envelope_spectrum_requires_two_frequency_bins_in_band() {
+        let sig = Signal {
+            name: "Shaker".into(),
+            unit: "g".into(),
+            values: vec![1.0; 128],
+            fs: 1024.0,
+            t0: 0.0,
+            processing: None,
+        };
+        assert!(envelope_spectrum(&sig, (100.0, 102.0), None, None).is_err());
     }
 
     #[test]

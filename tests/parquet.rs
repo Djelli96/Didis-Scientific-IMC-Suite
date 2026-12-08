@@ -140,7 +140,48 @@ fn flat_numeric_parquet_without_time_has_index_axis_and_sparse_int64_is_rejected
     assert!(!ds.channels[0].x_is_time);
     assert_eq!(ds.channels[0].sample_rate(), None);
     write_generic(&temp.0, false, true);
-    assert!(measurements::read_file(&temp.0).unwrap_err().to_string().contains("sparse 64-bit"));
+    let error = measurements::read_file(&temp.0).unwrap_err().to_string();
+    assert!(error.contains("sparse 64-bit") || error.contains("64-Bit-Ganzzahlen mit Lücken"));
+}
+
+#[test]
+fn flat_parquet_small_integers_need_no_exact_adc_metadata() {
+    let temp = TempFile::new();
+    let schema = parse_message_type("message table { REQUIRED INT64 current; }").unwrap();
+    let mut writer = SerializedFileWriter::new(File::create(&temp.0).unwrap(), Arc::new(schema), Arc::new(WriterProperties::builder().build())).unwrap();
+    let mut group = writer.next_row_group().unwrap();
+    let mut column = group.next_column().unwrap().unwrap();
+    column.typed::<Int64Type>().write_batch(&[-12, 0, 1 << 53], None, None).unwrap();
+    column.close().unwrap();
+    group.close().unwrap();
+    writer.close().unwrap();
+
+    let dataset = measurements::read_file(&temp.0).unwrap();
+    assert_eq!(dataset.channels[0].values, [-12.0, 0.0, (1_u64 << 53) as f64]);
+    assert!(dataset.channels[0].metadata.exact_integers.is_none());
+}
+
+#[test]
+fn suite_parquet_reads_typed_batches_across_row_groups() {
+    let temp = TempFile::new();
+    let values = (0..131_200).map(|i| f64::from(i - 55_000)).collect::<Vec<_>>();
+    let mut dataset = Dataset::default();
+    let mut signal = channel("Long recording", values.clone());
+    signal.metadata.complex = Some(ComplexComponent {
+        field_type: 4,
+        unit: "V".into(),
+        values: values.iter().map(|value| -*value).collect(),
+    });
+    dataset.channels.push(signal);
+    measurements::write_dataset(&dataset, &temp.0).unwrap();
+    let reader = SerializedFileReader::new(File::open(&temp.0).unwrap()).unwrap();
+    assert_eq!(reader.num_row_groups(), 2);
+    let restored = measurements::read_file(&temp.0).unwrap();
+    assert_eq!(restored.channels[0].values, values);
+    assert_eq!(
+        restored.channels[0].metadata.complex.as_ref().unwrap().values,
+        dataset.channels[0].metadata.complex.as_ref().unwrap().values
+    );
 }
 
 #[test]

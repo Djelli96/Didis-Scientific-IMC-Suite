@@ -192,6 +192,21 @@ enum Val {
     V(Vec<f64>),
 }
 
+impl Val {
+    fn on_grid(self, samples: usize) -> Result<Vec<f64>> {
+        match self {
+            Self::S(value) => Ok(vec![value; samples]),
+            Self::V(values) => {
+                ensure!(
+                    values.len() == samples,
+                    tr!("Ergebnislänge passt nicht zur X-Achse", "Result length does not match the X axis")
+                );
+                Ok(values)
+            }
+        }
+    }
+}
+
 struct Ctx<'a> {
     ds: &'a Dataset,
     base: Option<Channel>,
@@ -205,18 +220,19 @@ impl Ctx<'_> {
             if !self.inputs.contains(&ch.name) {
                 self.inputs.push(ch.name.clone());
             }
-            ensure!(!ch.is_empty(), "Channel '{}': no samples for calculation", ch.name);
+            ensure!(
+                !ch.is_empty(),
+                tr_fmt!("Kanal '{}': keine Werte zum Berechnen", "Channel '{}': no samples for calculation", ch.name)
+            );
             if let XAxis::Explicit(x) = &ch.x {
                 ensure!(
                     x.len() == ch.len() && x.iter().all(|v| v.is_finite()),
-                    "Channel '{}': invalid X coordinates",
-                    ch.name
+                    tr_fmt!("Kanal '{}': ungültige X-Koordinaten", "Channel '{}': invalid X coordinates", ch.name)
                 );
             } else if let XAxis::Uniform { dx, x0 } = ch.x {
                 ensure!(
                     dx.is_finite() && x0.is_finite() && (!ch.x_is_time || dx > 0.0),
-                    "Channel '{}': invalid X axis",
-                    ch.name
+                    tr_fmt!("Kanal '{}': ungültige X-Achse", "Channel '{}': invalid X axis", ch.name)
                 );
             }
             let Some(base) = &self.base else {
@@ -225,9 +241,12 @@ impl Ctx<'_> {
             };
             ensure!(
                 ch.x_is_time == base.x_is_time && ch.x_unit == base.x_unit,
-                "Channels '{}' and '{}' have incompatible X units",
-                base.name,
-                ch.name
+                tr_fmt!(
+                    "Die Kanäle '{}' und '{}' haben unterschiedliche X-Einheiten",
+                    "Channels '{}' and '{}' have incompatible X units",
+                    base.name,
+                    ch.name
+                )
             );
             // Metadata in legacy JSON may carry the common trigger on Dataset.
             let clock_channel = |channel: &Channel| {
@@ -259,8 +278,11 @@ impl Ctx<'_> {
             let xs: Vec<_> = ch.x_values().into_iter().map(|x| x + offset).collect();
             ensure!(
                 xs.iter().all(|x| x.is_finite()) && xs.windows(2).all(|p| p[1] > p[0]),
-                "Channel '{}': interpolation requires a strictly increasing finite X axis",
-                ch.name
+                tr_fmt!(
+                    "Kanal '{}': Interpolation benötigt eine endliche, streng aufsteigende X-Achse",
+                    "Channel '{}': interpolation requires a strictly increasing finite X axis",
+                    ch.name
+                )
             );
             Ok(Val::V(
                 base.x_values()
@@ -352,11 +374,8 @@ impl Ctx<'_> {
                             .base
                             .as_ref()
                             .ok_or_else(|| anyhow!(tr_fmt!("{name}() braucht einen Kanal", "{name}() requires a channel")))?;
-                        let v = match one(&vals)? {
-                            Val::S(value) => vec![value; base.len()],
-                            Val::V(values) => values,
-                        };
-                        let dt = recorded_intervals(base, &v)?;
+                        let v = one(&vals)?.on_grid(base.len())?;
+                        let dt = recorded_intervals(base, &v);
                         Val::V(if name == "diff" {
                             derivative_intervals(&v, &dt)
                         } else {
@@ -371,11 +390,7 @@ impl Ctx<'_> {
 }
 
 /// Intervals with two recorded values and no intervening segment boundary.
-fn recorded_intervals(base: &Channel, values: &[f64]) -> Result<Vec<Option<f64>>> {
-    ensure!(
-        values.len() == base.len(),
-        tr!("Ergebnislänge passt nicht zur X-Achse", "Result length does not match the X axis")
-    );
+fn recorded_intervals(base: &Channel, values: &[f64]) -> Vec<Option<f64>> {
     let mut breaks = vec![false; values.len()];
     for segment in &base.metadata.segments {
         if let Some(value) = breaks.get_mut(segment.start) {
@@ -385,14 +400,14 @@ fn recorded_intervals(base: &Channel, values: &[f64]) -> Result<Vec<Option<f64>>
             *value = true;
         }
     }
-    Ok(values
+    values
         .windows(2)
         .enumerate()
         .map(|(index, pair)| {
             let step = base.x_at(index + 1) - base.x_at(index);
             (!breaks[index + 1] && pair[0].is_finite() && pair[1].is_finite() && step.is_finite() && step != 0.0).then_some(step)
         })
-        .collect())
+        .collect()
 }
 
 fn derivative_intervals(values: &[f64], intervals: &[Option<f64>]) -> Vec<f64> {
@@ -491,10 +506,7 @@ pub fn compute(ds: &Dataset, formula: &str, name: &str, unit: &str) -> Result<Ch
     let base = ctx
         .base
         .ok_or_else(|| anyhow!(tr!("Die Formel verwendet keinen Kanal", "The formula does not use a channel")))?;
-    let values = match v {
-        Val::V(v) => v,
-        Val::S(s) => vec![s; base.len()],
-    };
+    let values = v.on_grid(base.len())?;
     Ok(Channel {
         name: name.to_string(),
         unit: unit.to_string(),
@@ -522,6 +534,26 @@ pub fn compute(ds: &Dataset, formula: &str, name: &str, unit: &str) -> Result<Ch
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calculator_broadcasts_scalars_and_rejects_mismatched_results() {
+        assert_eq!(Val::S(3.0).on_grid(4).unwrap(), [3.0; 4]);
+        assert!(Val::V(vec![3.0]).on_grid(4).is_err());
+    }
+
+    #[test]
+    fn calculator_channel_validation_is_localized() {
+        let channel = ch("Empty", Vec::new());
+        let dataset = Dataset {
+            channels: vec![channel],
+            ..Default::default()
+        };
+        let problem = compute(&dataset, "[Empty]", "Output", "V").unwrap_err().to_string();
+        assert_eq!(
+            problem,
+            tr!("Kanal 'Empty': keine Werte zum Berechnen", "Channel 'Empty': no samples for calculation")
+        );
+    }
 
     fn ch(name: &str, v: Vec<f64>) -> Channel {
         Channel {

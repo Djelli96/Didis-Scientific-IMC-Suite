@@ -186,9 +186,15 @@ fn acquisition_cuts(channel: &Channel) -> Result<Vec<usize>> {
     let mut cuts = vec![0];
     if !channel.metadata.segments.is_empty() {
         let review = review_channel(channel, None);
-        ensure!(review.invalid_segments == 0, "Invalid acquisition segment metadata");
+        ensure!(
+            review.invalid_segments == 0,
+            tr!("Ungültige Aufnahmesegment-Metadaten", "Invalid acquisition segment metadata")
+        );
         for boundary in review.boundaries {
-            ensure!(!matches!(boundary.kind, BoundaryKind::OverlappingIndexes), "Overlapping acquisition segments");
+            ensure!(
+                !matches!(boundary.kind, BoundaryKind::OverlappingIndexes),
+                tr!("Überlappende Aufnahmesegmente", "Overlapping acquisition segments")
+            );
             let left = &review.segments[boundary.left_segment - 1];
             let right = &review.segments[boundary.right_segment - 1];
             cuts.extend([left.first_sample + left.samples, right.first_sample]);
@@ -203,14 +209,20 @@ fn acquisition_cuts(channel: &Channel) -> Result<Vec<usize>> {
 fn edges([low, high]: [f64; 2], bins: usize) -> Result<Vec<f64>> {
     ensure!(
         low.is_finite() && high.is_finite() && low < high,
-        "Each class interval needs finite increasing limits"
+        tr!(
+            "Klassenintervalle benötigen endliche, aufsteigende Grenzen",
+            "Each class interval needs finite increasing limits"
+        )
     );
     let span = high - low;
-    ensure!(span.is_finite(), "Class interval is too wide");
+    ensure!(span.is_finite(), tr!("Das Klassenintervall ist zu breit", "Class interval is too wide"));
     let edges: Vec<_> = (0..bins).map(|i| low + span * (i as f64 / bins as f64)).chain([high]).collect();
     ensure!(
         edges.windows(2).all(|pair| pair[0] < pair[1]),
-        "Class interval is too narrow for the chosen number of bins"
+        tr!(
+            "Das Klassenintervall ist für die gewählte Klassenanzahl zu schmal",
+            "Class interval is too narrow for the chosen number of bins"
+        )
     );
     Ok(edges)
 }
@@ -225,11 +237,11 @@ fn classify(edges: &[f64], value: f64) -> Option<usize> {
 pub fn rainflow_matrix(channel: &Channel, settings: MatrixSettings) -> Result<RainflowMatrix> {
     ensure!(
         (2..=128).contains(&settings.amplitude_bins) && (2..=128).contains(&settings.mean_bins),
-        "Use 2 to 128 bins per axis"
+        tr!("Je Achse sind 2 bis 128 Klassen zulässig", "Use 2 to 128 bins per axis")
     );
     ensure!(
         settings.hysteresis.is_finite() && settings.hysteresis >= 0.0,
-        "Hysteresis must be finite and nonnegative"
+        tr!("Die Hysterese muss endlich und nichtnegativ sein", "Hysteresis must be finite and nonnegative")
     );
     let cuts = acquisition_cuts(channel)?;
     let mut cycles = Vec::new();
@@ -245,14 +257,26 @@ pub fn rainflow_matrix(channel: &Channel, settings: MatrixSettings) -> Result<Ra
         runs += 1;
         cycles.extend(count_reversals(points));
     }
-    ensure!(runs > 0, "No run of at least two consecutive valid samples");
+    ensure!(
+        runs > 0,
+        tr!(
+            "Kein Abschnitt mit mindestens zwei aufeinanderfolgenden gültigen Werten",
+            "No run of at least two consecutive valid samples"
+        )
+    );
     ensure!(
         cycles.iter().all(|c| c.range.is_finite() && c.mean.is_finite()),
-        "A cycle is outside the representable numeric range"
+        tr!(
+            "Ein Lastwechsel liegt außerhalb des darstellbaren Zahlenbereichs",
+            "A cycle is outside the representable numeric range"
+        )
     );
 
     let bounds = settings.bounds.unwrap_or_else(|| natural_bounds(&cycles, channel));
-    ensure!(bounds.amplitude[0] >= 0.0, "Amplitude classes must be nonnegative");
+    ensure!(
+        bounds.amplitude[0] >= 0.0,
+        tr!("Amplitudenklassen dürfen nicht negativ sein", "Amplitude classes must be nonnegative")
+    );
     let amplitude_edges = edges(bounds.amplitude, settings.amplitude_bins)?;
     let mean_edges = edges(bounds.mean, settings.mean_bins)?;
     let mut counts = vec![vec![0.0; settings.mean_bins]; settings.amplitude_bins];
@@ -519,7 +543,7 @@ fn rainflow_report<'a>(
             0.0
         };
         rows.push((tr!("Wöhlerlinie Neigung k", "S–N curve slope k"), k.into(), ""));
-        rows.push((tr!("Bezugspunkt S_ref", "Reference amplitude S_ref"), sn.s_ref.into(), u));
+        rows.push((tr!("Bezugspunkt der Schwingbreite S_ref", "Reference range S_ref"), sn.s_ref.into(), u));
         rows.push((tr!("Bezugspunkt N_ref", "Reference cycle count N_ref"), sn.n_ref.into(), ""));
         rows.push((tr!("Schadenssumme D (Miner)", "Cumulative damage D (Miner)"), d.into(), ""));
         rows.push((
@@ -622,6 +646,43 @@ fn rainflow_report<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rainflow_reference_label_distinguishes_range_from_amplitude() {
+        std::thread::spawn(|| {
+            crate::locale::Language::English.set();
+            let sig = Signal {
+                name: "Load".into(),
+                unit: "N".into(),
+                values: vec![0.0, 5.0, 0.0],
+                fs: 1.0,
+                t0: 0.0,
+                processing: None,
+            };
+            let curve = SnCurve {
+                slope: 3.0,
+                s_ref: 10.0,
+                n_ref: 100.0,
+                endurance: None,
+            };
+            let report = rainflow_analysis(&sig, 10, Some(curve));
+            assert!(report.tables[0].rows.iter().any(|row| row[0].display() == "Reference range S_ref"));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn rainflow_class_validation_is_localized() {
+        let error = edges([1.0, 1.0], 4).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            tr!(
+                "Klassenintervalle benötigen endliche, aufsteigende Grenzen",
+                "Each class interval needs finite increasing limits"
+            )
+        );
+    }
 
     #[test]
     fn classic_rainflow_does_not_count_across_missing_values() {

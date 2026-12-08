@@ -83,7 +83,7 @@ fn same_segment(ch: &Channel, a: usize, b: usize) -> bool {
 
 pub fn measure(ch: &Channel, options: PulseOptions) -> Result<PulseMetrics> {
     if let crate::data::XAxis::Explicit(x) = &ch.x {
-        ensure!(x.len() == ch.len(), "X/Y lengths differ");
+        ensure!(x.len() == ch.len(), tr!("X- und Y-Werte sind unterschiedlich lang", "X/Y lengths differ"));
     }
     ensure!(
         ch.x_is_time,
@@ -92,7 +92,7 @@ pub fn measure(ch: &Channel, options: PulseOptions) -> Result<PulseMetrics> {
     );
     ensure!(
         options.baseline.is_finite() && options.fraction.is_finite() && options.fraction > 0.0 && options.fraction < 1.0,
-        "Invalid baseline or pulse fraction"
+        tr!("Ungültiger Grundwert oder Anteil für die Impulsbreite", "Invalid baseline or pulse fraction")
     );
     let peak = measured_peak_around(ch, options.range, options.mode, options.baseline)
         .ok_or_else(|| anyhow::anyhow!(tr!("Keine gültigen Messwerte im gewählten Bereich", "No valid samples in the selected range")))?;
@@ -260,6 +260,23 @@ pub fn analysis(ch: &Channel, options: PulseOptions) -> Result<AnalysisOutput> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pulse_validation_is_localized() {
+        let input = channel(vec![0.0, 2.0, 0.0]);
+        let error = measure(
+            &input,
+            PulseOptions {
+                fraction: 1.0,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            tr!("Ungültiger Grundwert oder Anteil für die Impulsbreite", "Invalid baseline or pulse fraction")
+        );
+    }
     use crate::data::XAxis;
     fn channel(values: Vec<f64>) -> Channel {
         Channel {

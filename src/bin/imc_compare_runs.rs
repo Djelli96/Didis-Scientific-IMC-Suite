@@ -19,7 +19,7 @@ exclude unavailable values and omit the reference. Exit: 0 comparable, 2 error."
 
 fn main() -> ExitCode {
     let paths: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    if paths.first().is_some_and(|path| path == Path::new("--help") || path == Path::new("-h")) {
+    if paths.iter().any(|path| path == Path::new("--help") || path == Path::new("-h")) {
         println!("{HELP}");
         return ExitCode::SUCCESS;
     }

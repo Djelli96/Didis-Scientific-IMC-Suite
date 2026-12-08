@@ -834,12 +834,18 @@ fn decode_channel(source: &dyn Source, desc: Descriptor, ds: &mut Dataset, windo
     }
     let name = desc.name;
     if loses_precision {
-        ds.warn_import(format!("Channel '{name}': 64-bit counts exceed exact f64 precision; original values retained"));
+        ds.warn_import(tr_fmt!(
+            "Kanal '{name}': 64-Bit-Werte überschreiten die exakte f64-Genauigkeit; Originalwerte bleiben erhalten",
+            "Channel '{name}': 64-bit counts exceed exact f64 precision; original values retained"
+        ));
     }
     let trigger_time = match trigger_timestamp(desc.trigger) {
         Ok(time) => time,
         Err(error) => {
-            ds.warn_import(format!("IMC3 channel '{name}': invalid trigger ignored ({error})"));
+            ds.warn_import(tr_fmt!(
+                "IMC3-Kanal '{name}': ungültiger Trigger ignoriert ({error})",
+                "IMC3 channel '{name}': invalid trigger ignored ({error})"
+            ));
             None
         }
     };
@@ -905,8 +911,10 @@ fn read_selection(source: &dyn Source, len: usize, names: &[String], window: Opt
     if let Some((start, end)) = window {
         ds.metadata.properties.insert("imc3_selected_time_start_s".into(), start.to_string());
         ds.metadata.properties.insert("imc3_selected_time_end_s".into(), end.to_string());
-        ds.warn_import(format!(
-            "IMC3 time selection {start}..{end} s: this dataset is a subset, not the complete recording"
+        ds.metadata.properties.insert("imc3_selected_time_basis".into(), "per_channel_relative".into());
+        ds.warn_import(tr_fmt!(
+            "IMC3-Zeitauswahl {start}..{end} s (relativ je Kanal): Teilmenge, keine vollständige Aufzeichnung",
+            "IMC3 time selection {start}..{end} s (relative to each channel): subset, not the complete recording"
         ));
     }
     let mut reports = Vec::new();
@@ -923,7 +931,13 @@ fn read_selection(source: &dyn Source, len: usize, names: &[String], window: Opt
         if let Some(first) = triggers.next()
             && triggers.any(|trigger| trigger != first)
         {
-            ds.warn_import("IMC3 channels have different triggers; per-channel timestamps are retained without a common file trigger".into());
+            ds.warn_import(
+                tr!(
+                    "IMC3-Kanäle haben unterschiedliche Trigger; Kanalzeitstempel bleiben ohne gemeinsamen Dateitrigger erhalten",
+                    "IMC3 channels have different triggers; per-channel timestamps are retained without a common file trigger"
+                )
+                .into(),
+            );
         }
     }
     Ok((ds, reports))

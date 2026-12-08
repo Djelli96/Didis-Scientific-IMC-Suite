@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Language {
+pub enum Language {
     #[default]
     German,
     English,
@@ -14,18 +14,18 @@ thread_local! {
 }
 
 impl Language {
-    pub(crate) fn from_env() -> Self {
+    pub fn from_env() -> Self {
         match std::env::var("SUITE_LANGUAGE").as_deref() {
             Ok("en") => Self::English,
             _ => Self::German,
         }
     }
 
-    pub(crate) fn current() -> Self {
+    pub fn current() -> Self {
         CURRENT.get()
     }
 
-    pub(crate) fn set(self) {
+    pub fn set(self) {
         CURRENT.set(self);
     }
 }

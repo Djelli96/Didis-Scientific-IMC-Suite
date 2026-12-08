@@ -232,13 +232,26 @@ fn build_slides(data: &ReportData, composed: &Composed) -> Vec<Slide> {
     for t in &data.sources {
         for (k, chunk) in t.rows.chunks(ROWS_PER_SLIDE).enumerate().take(2) {
             let n = slides.len() + 1;
-            let title = if k == 0 {
+            let fallback = if k == 0 {
                 tr!("Datengrundlage", "Data sources").to_string()
             } else {
                 tr_fmt!("Datengrundlage (Forts. {})", "Data sources (continued {})", k + 1)
             };
+            let title = if t.title.is_empty() {
+                fallback
+            } else if k == 0 {
+                t.title.clone()
+            } else {
+                tr_fmt!("{} (Forts. {})", "{} (continued {})", t.title, k + 1)
+            };
+            let mut body = table_frame(10, MARGIN, 1_200_000, SW - 2 * MARGIN, t, chunk);
+            if k == 1 && t.rows.len() > 2 * ROWS_PER_SLIDE {
+                let remaining = t.rows.len() - 2 * ROWS_PER_SLIDE;
+                let note = tr_fmt!("… und {remaining} weitere", "… and {remaining} more");
+                body.push_str(&text_box(11, &note, MARGIN, 5_950_000, SW - 2 * MARGIN, 320_000, &bullet(&note, 1400), "t"));
+            }
             slides.push(Slide {
-                xml: frame(&title, n, &table_frame(10, MARGIN, 1_200_000, SW - 2 * MARGIN, t, chunk)),
+                xml: frame(&title, n, &body),
                 image: None,
             });
         }
@@ -522,4 +535,18 @@ mod tests {
         assert_eq!(slides.len(), 3); // Titel, Inhalt, Ergebnis
         assert!(slides[2].xml.contains("<a:t>Messwert</a:t>"));
     }
+}
+#[test]
+fn source_slides_name_the_file_and_report_omitted_channels() {
+    let mut table = Table::new("source.raw", &["Channel"]);
+    for index in 0..28 {
+        table.push(vec![index.into()]);
+    }
+    let data = ReportData {
+        sources: vec![table],
+        ..Default::default()
+    };
+    let slides = build_slides(&data, &crate::report::document::compose(&data).unwrap());
+    assert!(slides.iter().any(|slide| slide.xml.contains("source.raw")));
+    assert!(slides.iter().any(|slide| slide.xml.contains(tr!("und 2 weitere", "and 2 more"))));
 }

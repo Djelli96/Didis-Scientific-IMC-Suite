@@ -9,6 +9,7 @@
 //! * [`report`]   – Berichtsmodell, Diagramm-Rendering und Exporter (PDF, DOCX, PPTX, XLSX)
 //! * [`gui`]      – egui-Oberfläche
 
+#[macro_export]
 macro_rules! tr {
     ($de:literal, $en:literal $(,)?) => {
         match $crate::locale::Language::current() {
@@ -33,9 +34,11 @@ pub mod analysis;
 pub mod data;
 pub mod demo;
 pub mod dsp;
+#[cfg(feature = "gui")]
 pub mod gui;
 pub mod io;
-mod locale;
+#[doc(hidden)]
+pub mod locale;
 pub mod report;
 pub mod studio;
 pub mod studio_preview;

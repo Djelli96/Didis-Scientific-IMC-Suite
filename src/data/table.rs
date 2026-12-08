@@ -134,7 +134,7 @@ impl RawTable {
                     make_channel(&self.headers[ci], &self.units[ci], vs, x)
                 }
                 None => {
-                    let Some((first, vs)) = fill_gaps(col, &mut ds.notes, &self.headers[ci]) else {
+                    let Some((first, vs)) = trim_empty_edges(col, &mut ds.notes, &self.headers[ci]) else {
                         continue;
                     };
                     make_channel(
@@ -202,35 +202,10 @@ fn uniform_if_possible(xs: Vec<f64>) -> XAxis {
     XAxis::Explicit(xs)
 }
 
-/// Entfernt führende/abschließende Lücken; innere Lücken werden linear interpoliert,
-/// damit die Zeitzuordnung bei fester Abtastrate erhalten bleibt.
-fn fill_gaps(col: &[f64], notes: &mut Vec<String>, name: &str) -> Option<(usize, Vec<f64>)> {
+/// Entfernt führende/abschließende Lücken ohne innere Messlücken zu verändern.
+fn trim_empty_edges(col: &[f64], notes: &mut Vec<String>, name: &str) -> Option<(usize, Vec<f64>)> {
     let first = col.iter().position(|v| v.is_finite())?;
     let last = col.iter().rposition(|v| v.is_finite())?;
-    let mut v: Vec<f64> = col[first..=last].to_vec();
-    let mut filled = 0usize;
-    let mut i = 0;
-    while i < v.len() {
-        if !v[i].is_finite() {
-            let start = i;
-            while i < v.len() && !v[i].is_finite() {
-                i += 1;
-            }
-            let (a, b) = (v[start - 1], v[i]);
-            let n = (i - start + 1) as f64;
-            for (k, item) in v[start..i].iter_mut().enumerate() {
-                *item = a + (b - a) * (k as f64 + 1.0) / n;
-            }
-            filled += i - start;
-        }
-        i += 1;
-    }
-    if filled > 0 {
-        notes.push(tr_fmt!(
-            "Kanal '{name}': {filled} fehlende Werte linear interpoliert.",
-            "Channel '{name}': linearly interpolated {filled} missing samples."
-        ));
-    }
     if first > 0 {
         notes.push(tr_fmt!(
             "Kanal '{name}': beginnt erst in Datenzeile {}.",
@@ -238,7 +213,7 @@ fn fill_gaps(col: &[f64], notes: &mut Vec<String>, name: &str) -> Option<(usize,
             first + 1
         ));
     }
-    (v.len() >= 2).then_some((first, v))
+    (last > first).then(|| (first, col[first..=last].to_vec()))
 }
 
 fn is_strictly_increasing(v: &[f64]) -> bool {
@@ -267,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn gaps_are_interpolated() {
+    fn sample_rate_fallback_preserves_interior_gaps() {
         let t = RawTable {
             headers: vec!["a".into(), "b".into()],
             units: vec![String::new(); 2],
@@ -275,7 +250,10 @@ mod tests {
             ..Default::default()
         };
         let ds = t.to_dataset(&TableConfig::default()).unwrap();
-        assert_eq!(ds.channels[1].values, vec![1.0, 2.0, 3.0]);
+        let values = &ds.channels[1].values;
+        assert_eq!(values.len(), 3);
+        assert_eq!((values[0], values[2]), (1.0, 3.0));
+        assert!(values[1].is_nan());
         assert_eq!(ds.channels[1].x_at(0), ds.channels[0].x_at(1));
     }
 

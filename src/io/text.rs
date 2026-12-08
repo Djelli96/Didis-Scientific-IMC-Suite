@@ -12,6 +12,7 @@ use crate::data::RawTable;
 enum Delim {
     Char(char),
     Whitespace,
+    Single,
 }
 
 pub fn read_text(bytes: &[u8]) -> anyhow::Result<RawTable> {
@@ -45,6 +46,19 @@ pub fn read_text(bytes: &[u8]) -> anyhow::Result<RawTable> {
         if best.map(|(s, _, _)| score > s).unwrap_or(true) {
             best = Some((score, d, dec));
         }
+    }
+    // A one-field header with numeric comma-decimal rows is not a two-column
+    // table even though counting comma-separated numeric tokens scores higher.
+    if let Some((header, data)) = lines.split_first()
+        && !data.is_empty()
+        && split(header, Delim::Char(',')).len() == 1
+        && !header.contains([';', '\t'])
+        && parse_num(header, ',').is_none()
+        && data
+            .iter()
+            .all(|row| row.bytes().filter(|&b| b == b',').count() == 1 && parse_num(row, ',').is_some())
+    {
+        best = Some((data.len(), Delim::Single, ','));
     }
     let (score, delim, dec) = best.unwrap();
     anyhow::ensure!(
@@ -81,6 +95,7 @@ pub fn read_text(bytes: &[u8]) -> anyhow::Result<RawTable> {
         Delim::Char('\t') => tr!("Tabulator", "tab").to_string(),
         Delim::Char(c) => format!("'{c}'"),
         Delim::Whitespace => tr!("Leerzeichen", "whitespace").to_string(),
+        Delim::Single => tr!("keines (eine Spalte)", "none (one column)").to_string(),
     };
     t.notes.insert(
         0,
@@ -106,8 +121,10 @@ fn decode(bytes: &[u8]) -> String {
 }
 
 fn split(line: &str, d: Delim) -> Vec<&str> {
-    let Delim::Char(delimiter) = d else {
-        return line.split_whitespace().collect();
+    let delimiter = match d {
+        Delim::Char(delimiter) => delimiter,
+        Delim::Whitespace => return line.split_whitespace().collect(),
+        Delim::Single => return vec![line],
     };
     if !line.contains('"') {
         return line.split(delimiter).collect();
@@ -155,6 +172,13 @@ pub fn parse_num(s: &str, dec: char) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_column_comma_decimals_are_not_split_into_fields() {
+        let table = read_text("Spannung [V]\n1,25\n-2,5\n0,75\n".as_bytes()).unwrap();
+        assert_eq!(table.headers, ["Spannung [V]"]);
+        assert_eq!(table.columns, [vec![1.25, -2.5, 0.75]]);
+    }
 
     #[test]
     fn text_loader_accepts_utf16_bom_in_both_byte_orders() {

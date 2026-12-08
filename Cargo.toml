@@ -15,24 +15,29 @@ path = "src/lib.rs"
 [[bin]]
 name = "scientific_suite"
 path = "src/main.rs"
+required-features = ["gui"]
 
 # Diagnose-Werkzeug: zeigt den Aufbau einer IMC-RAW-Datei (Keys, Einheiten, dx, Faktor/Offset)
 [[bin]]
 name = "imc-info"
 path = "src/bin/imc_info.rs"
 
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:egui_plot", "dep:rfd"]
+
 [dependencies]
 anyhow = "1.0.105"
 calamine = "0.40.0"
 chrono = "0.4.45"
-eframe = { version = "0.38.0", features = ["glow"] }
-egui_plot = "0.39.0"
+eframe = { version = "0.38.0", features = ["glow"], optional = true }
+egui_plot = { version = "0.39.0", optional = true }
 encoding_rs = "0.8.44"
 flate2 = "1.1.11"
 image = "0.25.10"
 num-complex = "0.4.6"
 plotters = "0.3.7"
-rfd = "0.18.0"
+rfd = { version = "0.18.0", optional = true }
 rust_xlsxwriter = "0.105.0"
 rustfft = "6.4.1"
 thiserror = "2.0.21"
@@ -43,9 +48,6 @@ sha2 = "0.11.3"
 tempfile = "3.27.0"
 hdf5 = { package = "hdf5-metno", version = "0.15.3", features = ["static", "zlib"] }
 parquet = { version = "60.2.0", default-features = false, features = ["zstd", "snap"] }
-
-[target.'cfg(windows)'.dependencies]
-eframe = { version = "0.38.0", features = ["glow"] }
 
 # DSP-Code ist im Debug-Build sonst sehr langsam
 [profile.dev]

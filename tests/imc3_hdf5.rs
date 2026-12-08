@@ -202,9 +202,9 @@ fn imc3_structured_bundle_preserves_channel_order_explicit_x_and_calibration() {
 fn imc3_structured_missing_or_invalid_trigger_keeps_samples_and_different_triggers_warn() {
     for (second_trigger, expected_time, expected_warning) in [
         (0.0, None, None),
-        (-1.0, None, Some("invalid trigger ignored")),
-        (f64::INFINITY, None, Some("invalid trigger ignored")),
-        (2.5, Some("1980-01-01T00:00:02.500Z"), Some("different triggers")),
+        (-1.0, None, Some(["ungültiger Trigger ignoriert", "invalid trigger ignored"])),
+        (f64::INFINITY, None, Some(["ungültiger Trigger ignoriert", "invalid trigger ignored"])),
+        (2.5, Some("1980-01-01T00:00:02.500Z"), Some(["unterschiedliche Trigger", "different triggers"])),
     ] {
         let mut bytes = structured_header(0);
         bytes.extend(b"|RR1|RN1");
@@ -225,12 +225,36 @@ fn imc3_structured_missing_or_invalid_trigger_keeps_samples_and_different_trigge
         let warnings = &dataset.metadata.import_warnings;
         if let Some(expected_warning) = expected_warning {
             assert_eq!(warnings.len(), 1);
-            assert!(warnings[0].contains(expected_warning));
+            assert!(expected_warning.iter().any(|text| warnings[0].contains(*text)));
             assert_eq!(dataset.notes, *warnings);
         } else {
             assert!(warnings.is_empty());
         }
     }
+}
+
+#[test]
+fn imc3_time_selection_is_relative_to_each_recorded_channel() {
+    let mut bytes = structured_header(0);
+    bytes.extend(b"|RR1|RN1");
+    for sample in [1_f32, 2.0, 3.0, 4.0] {
+        bytes.extend(sample.to_le_bytes());
+    }
+    let raw_end = bytes.len();
+    bytes.extend(b"|RE1");
+    structured_counts(&mut bytes, 2);
+    channel_descriptor(&mut bytes, 7, "A", 7, Some((8, 1.25)), None);
+    channel_descriptor(&mut bytes, 2, "B", 7, Some((8, 2.5)), None);
+    structured_footer(&mut bytes, raw_end);
+    let file = TempHdf5::with_extension("raw");
+    std::fs::write(&file.0, bytes).unwrap();
+    let (selected, _) = imc3::read_selected_file(&file.0, &[], Some((0.00125, 0.00125))).unwrap();
+    assert_eq!(selected.metadata.properties["imc3_selected_time_basis"], "per_channel_relative");
+    assert_ne!(selected.channels[0].metadata.trigger_time, selected.channels[1].metadata.trigger_time);
+    assert_eq!(selected.channels[0].x_values(), [0.00125]);
+    assert_eq!(selected.channels[1].x_values(), [0.00125]);
+    assert_eq!(selected.channels[0].values, [3.0]);
+    assert_eq!(selected.channels[1].values, [7.0]);
 }
 
 #[test]
@@ -353,7 +377,8 @@ fn imc3_metadata_preview_and_window_do_not_decode_unselected_channels() {
     assert_eq!(selected.channels[0].x, XAxis::Uniform { dx: 0.00025, x0: 0.00125 });
     assert_eq!(selected.channels[0].metadata.properties["imc3_source_first_sample"], "1");
     assert_eq!(selected.metadata.properties["imc3_selected_channels"], "[\"Signal\"]");
-    assert!(selected.metadata.import_warnings[0].contains("not the complete recording"));
+    let warning = &selected.metadata.import_warnings[0];
+    assert!(warning.contains("keine vollständige Aufzeichnung") || warning.contains("not the complete recording"));
     assert_eq!(reports[0].samples, 2);
 
     let listing = std::process::Command::new(env!("CARGO_BIN_EXE_imc-info"))

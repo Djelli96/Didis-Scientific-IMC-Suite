@@ -1,5 +1,7 @@
 //! Spektralschätzung: Welch-PSD, Spektrogramm und STFT (an SciPy angelehnt).
 
+use anyhow::{Result, ensure};
+
 use super::fft::{C64, rfft, rfftfreq};
 use super::window::Window;
 
@@ -136,10 +138,17 @@ fn transpose(cols: &[Vec<f64>], nfreq: usize) -> Vec<Vec<f64>> {
 
 /// Terz- bzw. Oktavbandspektrum (Basis 10, nach IEC 61260) aus einer PSD.
 /// Rückgabe: Mittenfrequenzen und Effektivwert je Band.
-pub fn fractional_octave_bands(psd: &Psd, fraction: usize, fmin: f64, fmax: f64) -> Vec<(f64, f64)> {
+pub fn fractional_octave_bands(psd: &Psd, fraction: usize, fmin: f64, fmax: f64) -> Result<Vec<(f64, f64)>> {
+    ensure!(
+        fmin.is_finite() && fmax.is_finite() && fmin > 0.0 && fmax > fmin,
+        tr!(
+            "Oktavband-Grenzen müssen endlich, positiv und aufsteigend sein",
+            "Octave band limits must be finite, positive, and increasing"
+        )
+    );
     let g = 10f64.powf(3.0 / 10.0);
     let b = fraction.max(1) as f64;
-    let df = if psd.freq.len() > 1 { psd.freq[1] - psd.freq[0] } else { return vec![] };
+    let df = if psd.freq.len() > 1 { psd.freq[1] - psd.freq[0] } else { return Ok(vec![]) };
     let mut out = Vec::new();
     // Bandindizes x mit fm = 1000 * G^(x/b)
     let x_min = (b * (fmin / 1000.0).ln() / g.ln()).ceil() as i32;
@@ -153,13 +162,21 @@ pub fn fractional_octave_bands(psd: &Psd, fraction: usize, fmin: f64, fmax: f64)
         let power: f64 = psd.freq.iter().zip(&psd.psd).filter(|(f, _)| **f >= f1 && **f < f2).map(|(_, p)| p * df).sum();
         out.push((fm, power.sqrt()));
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    fn fractional_octaves_reject_nonpositive_or_reversed_bounds() {
+        let psd = Psd::default();
+        assert!(fractional_octave_bands(&psd, 3, 0.0, 100.0).is_err());
+        assert!(fractional_octave_bands(&psd, 3, 100.0, 10.0).is_err());
+        assert!(fractional_octave_bands(&psd, 3, 10.0, f64::INFINITY).is_err());
+    }
 
     #[test]
     fn welch_white_noise_variance() {

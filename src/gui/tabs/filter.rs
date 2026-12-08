@@ -272,14 +272,17 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
     });
     ui.horizontal_wrapped(|ui| {
         section(ui, tr!("Messunsicherheit (GUM)", "Measurement uncertainty (GUM)"));
-        num(
-            ui,
-            tr!("Erweiterungsfaktor k", "Coverage factor k"),
-            &mut app.state.p.coverage_k,
-            1.0..=4.0,
-            0.05,
-            "",
-        );
+        ui.checkbox(&mut app.state.p.coverage_k_automatic, tr!("95 % automatisch", "Automatic 95%"));
+        if !app.state.p.coverage_k_automatic {
+            num(
+                ui,
+                tr!("Erweiterungsfaktor k", "Coverage factor k"),
+                &mut app.state.p.coverage_k,
+                1.0..=4.0,
+                0.05,
+                "",
+            );
+        }
         if run_tip(
             ui,
             tr!("Unsicherheit berechnen", "Calculate uncertainty"),
@@ -288,10 +291,11 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
                 "Type A from the spread of measured values; Type B from the contributions below (calibration certificate, datasheet, etc.)"
             ),
         ) {
-            let (tb, k) = (app.state.p.type_b.clone(), app.state.p.coverage_k);
+            let tb = app.state.p.type_b.clone();
+            let k = (!app.state.p.coverage_k_automatic).then_some(app.state.p.coverage_k);
             if let Some(s) = primary(app) {
                 app.analyze(tr!("Messunsicherheit", "Measurement uncertainty"), move || {
-                    Ok(vec![uncertainty::gum(&s, &tb, k)])
+                    Ok(vec![uncertainty::gum(&s, &tb, k)?])
                 });
             }
         }
@@ -307,7 +311,7 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
             for (i, b) in app.state.p.type_b.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut b.name).desired_width(200.0));
-                    ui.add(egui::DragValue::new(&mut b.half_width).speed(0.001).max_decimals(6));
+                    ui.add(egui::DragValue::new(&mut b.half_width).range(0.0..=f64::MAX).speed(0.001).max_decimals(6));
                     combo(ui, &format!("tb-dist-{i}"), "", &mut b.distribution, &Distribution::ALL, Distribution::name);
                     if ui.small_button("✖").on_hover_text(tr!("Beitrag entfernen", "Remove contribution")).clicked() {
                         remove = Some(i);

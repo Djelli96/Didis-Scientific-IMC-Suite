@@ -172,7 +172,7 @@ fn pulse_controls(ui: &mut egui::Ui, app: &mut App) {
 
 fn curve_controls(ui: &mut egui::Ui, app: &mut App) {
     ui.horizontal_wrapped(|ui| {
-        section(ui, "Powercurve / XY");
+        section(ui, tr!("Kennlinie / XY", "Power curve / XY"));
         ui.label(tr!("X = Zweitkanal · Y = Hauptkanal", "X = secondary channel · Y = primary channel"));
         int(ui, tr!("Klassen", "Bins"), &mut app.state.p.curve_bins, 2..=200);
         if run_tip(
@@ -186,7 +186,9 @@ fn curve_controls(ui: &mut egui::Ui, app: &mut App) {
             && let (Some(x), Some(y)) = (ds.channels.get(app.state.secondary).cloned(), ds.channels.get(app.state.primary).cloned())
         {
             let n = app.state.p.curve_bins;
-            app.analyze("Powercurve / XY", move || Ok(vec![crate::analysis::characteristic::analysis(&x, &y, n)?]));
+            app.analyze(tr!("Kennlinie / XY", "Power curve / XY"), move || {
+                Ok(vec![crate::analysis::characteristic::analysis(&x, &y, n)?])
+            });
         }
     });
 }

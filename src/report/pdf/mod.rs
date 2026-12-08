@@ -175,6 +175,27 @@ impl Layout {
     }
 
     fn table(&mut self, t: &Table) {
+        const MAX_COLUMNS: usize = 8;
+        if t.headers.len() > MAX_COLUMNS {
+            for start in (1..t.headers.len()).step_by(MAX_COLUMNS - 1) {
+                if start > 1 {
+                    self.new_page();
+                }
+                let end = (start + MAX_COLUMNS - 1).min(t.headers.len());
+                let columns = std::iter::once(0).chain(start..end).collect::<Vec<_>>();
+                self.table(&Table {
+                    title: tr_fmt!("{} (Spalten {}–{})", "{} (columns {}–{})", t.title, start + 1, end),
+                    headers: columns.iter().map(|&index| t.headers[index].clone()).collect(),
+                    rows: t
+                        .rows
+                        .iter()
+                        .map(|row| columns.iter().map(|&index| row.get(index).cloned().unwrap_or_else(|| "".into())).collect())
+                        .collect(),
+                    note: if end == t.headers.len() { t.note.clone() } else { None },
+                });
+            }
+            return;
+        }
         let ncol = t.headers.len().max(1);
         let size = if ncol > 6 { 7.2 } else { 8.5 };
         let pad = 3.0;
@@ -237,9 +258,18 @@ impl Layout {
             self.text(LEFT, self.y + 2.0, 9.5, Font::Bold, TEXT, &sanitize(&t.title));
             self.y -= 3.0;
         }
+        let line_limit = (((TOP - BOTTOM) / 2.0 - 2.0 * pad) / lead).floor() as usize;
+        let wrap_cell = |text: &str, width: f64, bold: bool| {
+            let mut lines = wrap(text, size, bold, width - 2.0 * pad);
+            if lines.len() > line_limit {
+                lines.truncate(line_limit);
+                lines[line_limit - 1] = tr!("[gekürzt]", "[truncated]").into();
+            }
+            lines
+        };
         let draw_row = |me: &mut Layout, cells: &[(String, bool)], header: bool, zebra: bool| {
             let f = if header { Font::Bold } else { Font::Regular };
-            let wrapped: Vec<Vec<String>> = cells.iter().zip(&widths).map(|((s, _), w)| wrap(s, size, header, w - 2.0 * pad)).collect();
+            let wrapped: Vec<Vec<String>> = cells.iter().zip(&widths).map(|((s, _), w)| wrap_cell(s, *w, header)).collect();
             let nl = wrapped.iter().map(|l| l.len()).max().unwrap_or(1).max(1);
             let h = nl as f64 * lead + 2.0 * pad;
             let top = me.y;
@@ -267,7 +297,7 @@ impl Layout {
             cells
                 .iter()
                 .zip(&widths)
-                .map(|((s, _), w)| wrap(s, size, bold, w - 2.0 * pad).len())
+                .map(|((s, _), w)| wrap_cell(s, *w, bold).len())
                 .max()
                 .unwrap_or(1)
                 .max(1) as f64
@@ -349,7 +379,15 @@ fn title_page(data: &ReportData) -> Vec<u8> {
     l.line(LEFT, l.y, RIGHT, l.y, 0.6, (0.7, 0.7, 0.7));
     l.y -= 10.0;
     for (k, v) in data.meta.rows() {
-        let lines = wrap(&sanitize(&v), 11.0, false, RIGHT - LEFT - 160.0);
+        if l.y - 18.0 < 75.0 {
+            break;
+        }
+        let mut lines = wrap(&sanitize(&v), 11.0, false, RIGHT - LEFT - 160.0);
+        let count = ((l.y - 18.0 - 75.0) / 15.0).floor() as usize + 1;
+        if lines.len() > count {
+            lines.truncate(count);
+            lines[count - 1] = tr!("[gekürzt]", "[truncated]").into();
+        }
         l.y -= 18.0;
         l.text(LEFT, l.y, 11.0, Font::Bold, (0.3, 0.3, 0.3), &sanitize(&k));
         for (i, line) in lines.iter().enumerate() {
@@ -465,4 +503,29 @@ pub fn export(data: &ReportData, composed: &Composed, path: &Path) -> Result<()>
     let bytes = render(data, composed)?;
     crate::io::write_atomic(path, |temp| Ok(std::fs::write(temp, bytes)?))
         .with_context(|| tr_fmt!("PDF '{}' konnte nicht geschrieben werden", "Could not write PDF file '{}'", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_pdf_rows_and_wide_tables_stay_within_page_layout() {
+        let mut table = Table::new("Wide", &[]);
+        table.headers = (0..15).map(|index| format!("column {index}")).collect();
+        table.push((0..15).map(|_| "long value ".repeat(1200).into()).collect());
+        let mut layout = Layout::new();
+        layout.table(&table);
+        assert!(layout.page_index() >= 1);
+        assert!(layout.y >= BOTTOM - 10.1);
+        let data = ReportData {
+            meta: super::super::document::ReportMeta {
+                comment: "Long comment ".repeat(2500),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let cover = title_page(&data);
+        assert!(cover.len() < 15_000);
+    }
 }

@@ -220,7 +220,7 @@ impl AcceptanceDialog {
         let Some(path) = rfd::FileDialog::new()
             .set_title(tr!("Prüfbericht speichern", "Save test report"))
             .add_filter(extension.to_ascii_uppercase(), &[extension])
-            .set_file_name(format!("test-report.{extension}"))
+            .set_file_name(tr_fmt!("Prüfbericht.{extension}", "test-report.{extension}"))
             .save_file()
         else {
             return;

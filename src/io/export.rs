@@ -300,6 +300,12 @@ pub fn write_delimited(ds: &Dataset, output: &mut impl Write, options: &ExportOp
             headers.push(format!("{}: exact ADC count", c.name));
         }
     }
+    // Headers are text; data rows contain formatted measurements, not formulas.
+    for header in &mut headers {
+        if header.starts_with(['=', '+', '-', '@']) {
+            header.insert(0, '\'');
+        }
+    }
     write_row(output, &headers, delimiter)?;
     let n = ds.channels.iter().map(Channel::len).max().unwrap_or(0);
     for i in 0..n {

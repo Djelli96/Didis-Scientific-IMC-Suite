@@ -1,9 +1,15 @@
 //! FFT-Hilfsfunktionen auf Basis von `rustfft`.
 
+use std::cell::RefCell;
+
 use num_complex::Complex64;
 use rustfft::FftPlanner;
 
 pub type C64 = Complex64;
+
+thread_local! {
+    static PLANNER: RefCell<FftPlanner<f64>> = RefCell::new(FftPlanner::new());
+}
 
 /// Komplexe FFT (vorwärts), beliebige Länge.
 pub fn fft(x: &[C64]) -> Vec<C64> {
@@ -11,7 +17,7 @@ pub fn fft(x: &[C64]) -> Vec<C64> {
     if buf.is_empty() {
         return buf;
     }
-    FftPlanner::new().plan_fft_forward(buf.len()).process(&mut buf);
+    PLANNER.with_borrow_mut(|planner| planner.plan_fft_forward(buf.len())).process(&mut buf);
     buf
 }
 
@@ -22,7 +28,7 @@ pub fn ifft(x: &[C64]) -> Vec<C64> {
         return buf;
     }
     let n = buf.len() as f64;
-    FftPlanner::new().plan_fft_inverse(buf.len()).process(&mut buf);
+    PLANNER.with_borrow_mut(|planner| planner.plan_fft_inverse(buf.len())).process(&mut buf);
     buf.iter_mut().for_each(|v| *v /= n);
     buf
 }
@@ -36,6 +42,9 @@ pub fn rfft(x: &[f64]) -> Vec<C64> {
 
 /// Inverse zur einseitigen FFT (Länge `n` des Originalsignals).
 pub fn irfft(spec: &[C64], n: usize) -> Vec<f64> {
+    if n == 0 {
+        return Vec::new();
+    }
     let mut full = vec![C64::new(0.0, 0.0); n];
     for (k, v) in spec.iter().enumerate().take(n / 2 + 1) {
         full[k] = *v;
@@ -78,6 +87,19 @@ pub fn amplitude_spectrum(x: &[f64], fs: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_inverse_ignores_any_supplied_spectrum() {
+        assert!(irfft(&[C64::new(1.0, 0.0)], 0).is_empty());
+    }
+
+    #[test]
+    fn thread_local_planner_reuses_forward_plan() {
+        let first = PLANNER.with_borrow_mut(|planner| planner.plan_fft_forward(16));
+        let _ = fft(&[C64::new(1.0, 0.0); 16]);
+        let second = PLANNER.with_borrow_mut(|planner| planner.plan_fft_forward(16));
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+    }
 
     #[test]
     fn sine_amplitude() {

@@ -287,7 +287,13 @@ fn read_legacy(bytes: &[u8]) -> Result<(Dataset, Vec<ChannelReport>)> {
         ..Default::default()
     };
     if first(b"|CC1").is_none() {
-        ds.warn_import("IMC3: no X-axis metadata; sample index is used (sampling frequency unknown).".into());
+        ds.warn_import(
+            tr!(
+                "IMC3: keine X-Achsen-Metadaten; Stichprobenindex wird verwendet (Abtastrate unbekannt).",
+                "IMC3: no X-axis metadata; sample index is used (sampling frequency unknown)."
+            )
+            .into(),
+        );
     }
     if !rc && !rn {
         bail!("IMC3 has neither RC5 nor RN1 sample data");

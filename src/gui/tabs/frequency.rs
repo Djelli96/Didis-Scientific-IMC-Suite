@@ -58,7 +58,7 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         ) {
             let (w, n) = (app.state.p.window, app.state.p.n_harmonics);
             if let Some(s) = primary(app) {
-                app.analyze("FFT", move || Ok(vec![frequency::fft_analysis(&s, w, n)]));
+                app.analyze("FFT", move || Ok(vec![frequency::fft_analysis(&s, w, n)?]));
             }
         }
     });
@@ -185,7 +185,7 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         ) {
             let f = app.state.p.octave_fraction;
             if let Some(s) = primary(app) {
-                app.analyze(tr!("Oktavspektrum", "Octave spectrum"), move || Ok(vec![frequency::octave_spectrum(&s, f)]));
+                app.analyze(tr!("Oktavspektrum", "Octave spectrum"), move || Ok(vec![frequency::octave_spectrum(&s, f)?]));
             }
         }
     });

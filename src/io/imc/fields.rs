@@ -34,7 +34,7 @@ impl<'a> Fields<'a> {
     /// Rohfeld bis zum nächsten Komma (oder Ende).
     pub fn raw(&mut self) -> Result<&'a [u8]> {
         if self.pos > self.data.len() {
-            bail!("{}: zu wenige Parameter", self.key);
+            bail!(tr_fmt!("{}: zu wenige Parameter", "{}: too few parameters", self.key));
         }
         let start = self.pos;
         let end = self.data[start..].iter().position(|&b| b == b',').map(|i| start + i).unwrap_or(self.data.len());
@@ -60,7 +60,7 @@ impl<'a> Fields<'a> {
     pub fn uint(&mut self) -> Result<u64> {
         let key = self.key;
         let v = self.int()?;
-        u64::try_from(v).map_err(|_| anyhow!("{key}: negativer Wert {v}"))
+        u64::try_from(v).map_err(|_| anyhow!(tr_fmt!("{key}: negativer Wert {v}", "{key}: negative value {v}")))
     }
 
     pub fn usize(&mut self) -> Result<usize> {

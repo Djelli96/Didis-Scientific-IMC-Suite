@@ -52,7 +52,13 @@ pub fn steady_slice(x: &[f64]) -> &[f64] {
 }
 
 /// Kumulative Trapezintegration im Zeitbereich (z. B. Energie aus Leistung).
+/// Alle Eingangswerte müssen endlich sein; Messlücken vorab separat behandeln.
 pub fn cumtrapz(x: &[f64], dt: f64) -> Vec<f64> {
+    debug_assert!(
+        x.iter().all(|value| value.is_finite()),
+        "{}",
+        tr!("Trapezintegration braucht endliche Messwerte", "Trapezoid integration requires finite samples")
+    );
     let mut out = Vec::with_capacity(x.len());
     let mut acc = 0.0;
     out.push(0.0);
@@ -86,6 +92,13 @@ pub fn derivative(x: &[f64], dt: f64) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic]
+    fn cumulative_trapezoid_rejects_nonfinite_input_in_debug_builds() {
+        let _ = cumtrapz(&[0.0, f64::NAN, 1.0], 0.1);
+    }
 
     #[test]
     fn integrate_sine() {

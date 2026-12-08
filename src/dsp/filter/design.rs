@@ -234,7 +234,16 @@ pub fn design(order: usize, proto: Prototype, band: Band, fs: f64) -> Result<Vec
         (1..=20).contains(&order),
         tr!("Filterordnung muss zwischen 1 und 20 liegen", "Filter order must be between 1 and 20")
     );
-    ensure!(fs > 0.0, tr!("Abtastrate muss > 0 sein", "Sampling rate must be > 0"));
+    ensure!(
+        fs.is_finite() && fs > 0.0,
+        tr!("Abtastrate muss endlich und positiv sein", "Sampling rate must be finite and positive")
+    );
+    if let Prototype::Chebyshev1(ripple) = proto {
+        ensure!(
+            ripple.is_finite() && ripple > 0.0,
+            tr!("Welligkeit muss endlich und positiv sein", "Ripple must be finite and positive")
+        );
+    }
     let nyq = fs / 2.0;
     let check = |f: f64, name: &str| -> Result<()> {
         if !(f > 0.0 && f < nyq) {
@@ -293,6 +302,15 @@ pub fn magnitude(sos: &[Sos], f: f64, fs: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filter_design_rejects_infinite_rate_and_invalid_ripple() {
+        let band = Band::Lowpass(100.0);
+        assert!(design(4, Prototype::Butterworth, band, f64::INFINITY).is_err());
+        for ripple in [0.0, -0.5, f64::NAN, f64::INFINITY] {
+            assert!(design(4, Prototype::Chebyshev1(ripple), band, 1000.0).is_err());
+        }
+    }
 
     fn db(x: f64) -> f64 {
         20.0 * x.log10()

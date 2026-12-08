@@ -65,15 +65,27 @@ fn row_windows(rows: usize, limit: usize) -> impl Iterator<Item = Range<usize>> 
     (0..rows.max(1)).step_by(limit).map(move |start| start..(start + limit).min(rows))
 }
 
-/// Gültiger, eindeutiger Blattname (max. 31 Zeichen, ohne []:*?/\).
+/// Gültiger, eindeutiger Blattname (max. 31 UTF-16-Einheiten, ohne []:*?/\).
+fn sheet_prefix(text: &str, mut capacity: usize) -> String {
+    text.chars()
+        .take_while(|character| {
+            let Some(remaining) = capacity.checked_sub(character.len_utf16()) else {
+                return false;
+            };
+            capacity = remaining;
+            true
+        })
+        .collect()
+}
+
 fn sheet_name(base: &str, used: &mut HashSet<String>) -> String {
     let clean: String = base.chars().filter(|c| !"[]:*?/\\'".contains(*c)).collect();
     let clean = clean.trim();
-    let mut name: String = clean.chars().take(31).collect();
+    let mut name = sheet_prefix(clean, 31);
     let mut k = 2;
     while used.contains(&name.to_lowercase()) || name.is_empty() {
         let suffix = format!(" ({k})");
-        name = clean.chars().take(31 - suffix.chars().count()).collect::<String>() + &suffix;
+        name = sheet_prefix(clean, 31 - suffix.encode_utf16().count()) + &suffix;
         k += 1;
     }
     used.insert(name.to_lowercase());
@@ -159,7 +171,7 @@ fn write_data_block(ws: &mut Worksheet, sheet: &str, b: &DataBlock, f: &Formats,
             chart.y_axis().set_name(b.columns[1].0.as_str());
             chart.legend().set_hidden();
         }
-        if b.log_y {
+        if positive_log_values(b, rows.clone()) {
             chart.y_axis().set_log_base(10);
         }
         chart.set_width(860).set_height(460);
@@ -176,6 +188,15 @@ fn write_data_block(ws: &mut Worksheet, sheet: &str, b: &DataBlock, f: &Formats,
         )?;
     }
     Ok(())
+}
+
+fn positive_log_values(data: &DataBlock, rows: Range<usize>) -> bool {
+    data.log_y
+        && data
+            .columns
+            .iter()
+            .skip(1)
+            .all(|(_, values)| values.iter().skip(rows.start).take(rows.len()).all(|value| value.is_finite() && *value > 0.0))
 }
 
 pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
@@ -518,4 +539,22 @@ mod tests {
         assert_eq!(measurements.get_value((0, 2)), Some(&Data::String("x [Hz]".into())));
         assert_eq!(measurements.get_value((0, 3)), Some(&Data::String("Spektrum [V]".into())));
     }
+}
+#[test]
+fn excel_log_requires_positive_values_and_names_fit_utf16_limit() {
+    let mut block = DataBlock {
+        name: "XY".into(),
+        columns: vec![("X".into(), vec![0.0, 1.0]), ("Y".into(), vec![1.0, 2.0])],
+        chart: true,
+        log_y: true,
+    };
+    assert!(positive_log_values(&block, 0..2));
+    block.columns[1].1[1] = 0.0;
+    assert!(!positive_log_values(&block, 0..2));
+    let mut used = HashSet::new();
+    let input = "😀".repeat(22);
+    let first = sheet_name(&input, &mut used);
+    let second = sheet_name(&input, &mut used);
+    assert_ne!(first, second);
+    assert!(first.encode_utf16().count() <= 31 && second.encode_utf16().count() <= 31);
 }

@@ -1,5 +1,7 @@
 //! Frequenzbereich: FFT mit Oberwellen, PSD (Welch), Bandleistungen, Terzspektrum.
 
+use anyhow::{Result, ensure};
+
 use crate::dsp::{self, fft::amplitude_spectrum, spectral, window::Window};
 use crate::report::{AnalysisOutput, DataBlock, PlotSpec, Series, SeriesStyle, Table, Value, fmt_num};
 
@@ -93,7 +95,11 @@ pub fn harmonics(freq: &[f64], amp: &[f64], f0: f64, n: usize, tol: f64, df: f64
     out
 }
 
-pub fn fft_analysis(sig: &Signal, window: Window, n_harmonics: usize) -> AnalysisOutput {
+pub fn fft_analysis(sig: &Signal, window: Window, n_harmonics: usize) -> Result<AnalysisOutput> {
+    ensure!(
+        sig.values.len() >= 4,
+        tr!("Für die FFT sind mindestens vier Werte erforderlich", "The FFT requires at least four samples")
+    );
     let sp = spectrum(&sig.values, sig.fs, window, n_harmonics);
     let mut out = AnalysisOutput::new(tr!("Frequenzbereich", "Frequency domain"), tr!("FFT-Spektrum", "FFT spectrum"), sig.label());
     let u = sig.unit.as_str();
@@ -127,7 +133,11 @@ pub fn fft_analysis(sig: &Signal, window: Window, n_harmonics: usize) -> Analysi
         ]);
     }
     out.tables.push(h);
-    let thd = (sp.harmonics.iter().map(|h| h.amplitude.powi(2)).sum::<f64>()).sqrt() / sp.dominant_amp * 100.0;
+    let thd = if sp.dominant_amp > 0.0 {
+        sp.harmonics.iter().map(|h| h.amplitude.powi(2)).sum::<f64>().sqrt() / sp.dominant_amp * 100.0
+    } else {
+        f64::NAN
+    };
     out.summary.push(tr_fmt!(
         "Dominante Frequenz {} Hz mit Amplitude {} {u}; Klirrfaktor (THD, {} Oberwellen) {} %.",
         "Dominant frequency {} Hz with amplitude {} {u}; total harmonic distortion (THD, {} harmonics) {}%.",
@@ -156,7 +166,7 @@ pub fn fft_analysis(sig: &Signal, window: Window, n_harmonics: usize) -> Analysi
         chart: true,
         log_y: false,
     });
-    out
+    Ok(out)
 }
 
 pub fn psd_analysis(sig: &Signal, nperseg: usize, window: Window) -> AnalysisOutput {
@@ -237,9 +247,10 @@ pub fn band_power(sig: &Signal, edges: &[f64]) -> AnalysisOutput {
             .map(|(_, v)| v * df)
             .sum();
         let label = format!("{}–{} Hz", fmt_num(w[0]), fmt_num(w[1]));
-        t.push(vec![Value::Text(label.clone()), pw.sqrt().into(), (100.0 * pw / total).into()]);
+        let share = if total > 0.0 { 100.0 * pw / total } else { 0.0 };
+        t.push(vec![Value::Text(label.clone()), pw.sqrt().into(), share.into()]);
         labels.push(label);
-        shares.push(100.0 * pw / total);
+        shares.push(share);
     }
     out.tables.push(t);
     let x: Vec<f64> = (0..shares.len()).map(|i| i as f64).collect();
@@ -253,10 +264,10 @@ pub fn band_power(sig: &Signal, edges: &[f64]) -> AnalysisOutput {
 }
 
 /// Terz- (fraction = 3) bzw. Oktavspektrum (fraction = 1).
-pub fn octave_spectrum(sig: &Signal, fraction: usize) -> AnalysisOutput {
+pub fn octave_spectrum(sig: &Signal, fraction: usize) -> Result<AnalysisOutput> {
     let nper = ((sig.fs / 0.5) as usize).clamp(256, 1 << 16).min(sig.values.len());
     let p = spectral::welch(&sig.values, sig.fs, nper, Window::Hann);
-    let bands = spectral::fractional_octave_bands(&p, fraction, 1.0, sig.fs / 2.56);
+    let bands = spectral::fractional_octave_bands(&p, fraction, 1.0, sig.fs / 2.56)?;
     let name = if fraction == 3 {
         tr!("Terzspektrum", "One-third-octave spectrum").to_string()
     } else {
@@ -288,7 +299,7 @@ pub fn octave_spectrum(sig: &Signal, fraction: usize) -> AnalysisOutput {
         )
         .log_x(),
     );
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -308,7 +319,7 @@ mod tests {
                 t0: 0.0,
                 processing: None,
             };
-            let output = fft_analysis(&sig, Window::Hann, 1);
+            let output = fft_analysis(&sig, Window::Hann, 1).unwrap();
             assert_eq!(output.section, "Frequency domain");
             assert_eq!(output.title, "FFT spectrum");
             assert_eq!(output.tables[0].rows[2][0], Value::Text("Dominant frequency".into()));
@@ -319,6 +330,36 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    #[test]
+    fn fft_rejects_short_signals_and_omits_thd_without_a_fundamental() {
+        let mut signal = Signal {
+            name: "Constant".into(),
+            unit: "V".into(),
+            values: vec![3.0; 128],
+            fs: 128.0,
+            t0: 0.0,
+            processing: None,
+        };
+        let report = fft_analysis(&signal, Window::Hann, 5).unwrap();
+        assert!(report.summary[0].contains(tr!(") – %", ") –%")));
+        signal.values.truncate(3);
+        assert!(fft_analysis(&signal, Window::Hann, 5).is_err());
+    }
+
+    #[test]
+    fn band_power_has_zero_shares_when_total_power_is_zero() {
+        let signal = Signal {
+            name: "Constant".into(),
+            unit: "V".into(),
+            values: vec![3.0; 128],
+            fs: 128.0,
+            t0: 0.0,
+            processing: None,
+        };
+        let report = band_power(&signal, &[20.0]);
+        assert!(report.tables[0].rows.iter().all(|row| row[2] == Value::Num(0.0)));
     }
 
     #[test]

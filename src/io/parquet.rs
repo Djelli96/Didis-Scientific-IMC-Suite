@@ -4,15 +4,16 @@ use std::{fs::File, path::Path, sync::Arc};
 
 use anyhow::{Context, Result, bail, ensure};
 use parquet::{
-    basic::Compression,
-    data_type::{DoubleType, Int64Type},
+    basic::{Compression, ConvertedType},
+    column::reader::ColumnReaderImpl,
+    data_type::{DataType, DoubleType, Int64Type},
     file::{
         metadata::KeyValue,
         properties::WriterProperties,
-        reader::{FileReader, SerializedFileReader},
+        reader::{FileReader, RowGroupReader, SerializedFileReader},
         writer::SerializedFileWriter,
     },
-    record::{Field, RowAccessor},
+    record::Field,
     schema::parser::parse_message_type,
 };
 use serde::{Deserialize, Serialize};
@@ -143,7 +144,16 @@ pub fn read_file(path: &Path) -> Result<Dataset> {
                 .iter()
                 .map(|c| c.name())
                 .eq(["channel", "sample", "x", "value", "complex_component", "exact_unsigned", "exact_signed"]),
-        "Invalid suite Parquet columns"
+        tr!("Ungültige Spalten im Suite-Parquet-Format", "Invalid suite Parquet columns")
+    );
+    ensure!(
+        schema
+            .columns()
+            .iter()
+            .enumerate()
+            .all(|(index, column)| { column.max_rep_level() == 0 && column.max_def_level() == i16::from(index >= 4) })
+            && schema.column(5).converted_type() == ConvertedType::UINT_64,
+        tr!("Ungültige Spaltentypen im Suite-Parquet-Format", "Invalid suite Parquet column types")
     );
     // Do not preallocate according to untrusted footer counts.
     let expected_rows = lengths
@@ -154,37 +164,9 @@ pub fn read_file(path: &Path) -> Result<Dataset> {
         u64::try_from(reader.metadata().file_metadata().num_rows())? == u64::try_from(expected_rows)?,
         "Parquet sample count does not match metadata"
     );
-    for row in reader.get_row_iter(None)? {
-        let row = row?;
-        let channel_index = usize::try_from(row.get_long(0)?)?;
-        let sample = usize::try_from(row.get_long(1)?)?;
-        let channel = dataset.channels.get_mut(channel_index).context("Parquet references an unknown channel")?;
-        ensure!(
-            sample == channel.len() && sample < lengths[channel_index],
-            "Parquet samples out of order or duplicated"
-        );
-        let x = row.get_double(2)?;
-        match &mut channel.x {
-            XAxis::Explicit(xs) => xs.push(x),
-            XAxis::Uniform { dx, x0 } => ensure!(x == *x0 + sample as f64 * *dx, "Parquet X coordinates disagree with metadata"),
-        }
-        channel.values.push(row.get_double(3)?);
-        if let Some(complex) = &mut channel.metadata.complex {
-            complex.values.push(row.get_double(4)?);
-        } else {
-            ensure!(row.is_null(4)?, "Unexpected Parquet complex samples");
-        }
-        match &mut channel.metadata.exact_integers {
-            Some(ExactIntegers::Unsigned(v)) => {
-                v.push(row.get_ulong(5)?);
-                ensure!(row.is_null(6)?, "Mixed exact integer representations");
-            }
-            Some(ExactIntegers::Signed(v)) => {
-                v.push(row.get_long(6)?);
-                ensure!(row.is_null(5)?, "Mixed exact integer representations");
-            }
-            None => ensure!(row.is_null(5)? && row.is_null(6)?, "Unexpected Parquet ADC count"),
-        }
+    for index in 0..reader.num_row_groups() {
+        let group = reader.get_row_group(index)?;
+        read_measurement_group(&*group, &mut dataset, &lengths)?;
     }
     ensure!(
         dataset.channels.iter().zip(lengths).all(|(c, n)| c.len() == n),
@@ -192,6 +174,101 @@ pub fn read_file(path: &Path) -> Result<Dataset> {
     );
     super::export::validate_dataset(&dataset)?;
     Ok(dataset)
+}
+
+fn typed_reader<T: DataType>(group: &dyn RowGroupReader, index: usize) -> Result<ColumnReaderImpl<T>> {
+    T::get_column_reader(group.get_column_reader(index)?).with_context(|| {
+        tr_fmt!(
+            "Ungültiger physischer Typ in Parquet-Spalte {index}",
+            "Invalid physical type in Parquet column {index}"
+        )
+    })
+}
+
+fn read_required<T: DataType>(reader: &mut ColumnReaderImpl<T>, count: usize) -> Result<Vec<T::T>> {
+    let mut values = Vec::new();
+    let (records, _, _) = reader.read_records(count, None, None, &mut values)?;
+    ensure!(
+        records == count && values.len() == count,
+        tr!("Unvollständige Parquet-Messspalte", "Incomplete Parquet measurement column")
+    );
+    Ok(values)
+}
+
+fn read_nullable<T: DataType>(reader: &mut ColumnReaderImpl<T>, count: usize) -> Result<Vec<Option<T::T>>> {
+    let mut packed = Vec::new();
+    let mut definitions = Vec::new();
+    let (records, _, _) = reader.read_records(count, Some(&mut definitions), None, &mut packed)?;
+    ensure!(
+        records == count && definitions.len() == count,
+        tr!("Unvollständige optionale Parquet-Spalte", "Incomplete optional Parquet column")
+    );
+    let mut values = packed.into_iter();
+    let decoded = definitions
+        .into_iter()
+        .map(|definition| match definition {
+            0 => Ok(None),
+            1 => values.next().map(Some).context(tr!("Fehlender Parquet-Wert", "Missing Parquet value")),
+            _ => bail!(tr!("Ungültiges Parquet-Definitionslevel", "Invalid Parquet definition level")),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(values.next().is_none(), tr!("Zusätzliche Parquet-Werte", "Extra Parquet values"));
+    Ok(decoded)
+}
+
+fn read_measurement_group(group: &dyn RowGroupReader, dataset: &mut Dataset, lengths: &[usize]) -> Result<()> {
+    let mut channels = typed_reader::<Int64Type>(group, 0)?;
+    let mut samples = typed_reader::<Int64Type>(group, 1)?;
+    let mut coordinates = typed_reader::<DoubleType>(group, 2)?;
+    let mut amplitudes = typed_reader::<DoubleType>(group, 3)?;
+    let mut complex = typed_reader::<DoubleType>(group, 4)?;
+    let mut unsigned = typed_reader::<Int64Type>(group, 5)?;
+    let mut signed = typed_reader::<Int64Type>(group, 6)?;
+    let mut remaining = usize::try_from(group.metadata().num_rows())?;
+    while remaining > 0 {
+        // Keep importer memory bounded even for row groups produced elsewhere.
+        let count = remaining.min(16_384);
+        let channel_ids = read_required(&mut channels, count)?;
+        let sample_ids = read_required(&mut samples, count)?;
+        let xs = read_required(&mut coordinates, count)?;
+        let ys = read_required(&mut amplitudes, count)?;
+        let complex_values = read_nullable(&mut complex, count)?;
+        let unsigned_values = read_nullable(&mut unsigned, count)?;
+        let signed_values = read_nullable(&mut signed, count)?;
+        for i in 0..count {
+            let channel_index = usize::try_from(channel_ids[i])?;
+            let sample = usize::try_from(sample_ids[i])?;
+            let channel = dataset
+                .channels
+                .get_mut(channel_index)
+                .context(tr!("Parquet verweist auf einen unbekannten Kanal", "Parquet references an unknown channel"))?;
+            ensure!(
+                sample == channel.len() && sample < lengths[channel_index],
+                tr!("Parquet-Stichproben unsortiert oder doppelt", "Parquet samples out of order or duplicated")
+            );
+            match &mut channel.x {
+                XAxis::Explicit(values) => values.push(xs[i]),
+                XAxis::Uniform { dx, x0 } => ensure!(
+                    xs[i] == *x0 + sample as f64 * *dx,
+                    tr!("Parquet-X-Achse widerspricht den Metadaten", "Parquet X coordinates disagree with metadata")
+                ),
+            }
+            channel.values.push(ys[i]);
+            match (&mut channel.metadata.complex, complex_values[i]) {
+                (Some(component), Some(value)) => component.values.push(value),
+                (None, None) => (),
+                _ => bail!(tr!("Ungültige komplexe Parquet-Messwerte", "Invalid Parquet complex samples")),
+            }
+            match (&mut channel.metadata.exact_integers, unsigned_values[i], signed_values[i]) {
+                (Some(ExactIntegers::Unsigned(values)), Some(value), None) => values.push(value as u64),
+                (Some(ExactIntegers::Signed(values)), None, Some(value)) => values.push(value),
+                (None, None, None) => (),
+                _ => bail!(tr!("Ungültige ADC-Werte im Parquet-Format", "Invalid Parquet ADC counts")),
+            }
+        }
+        remaining -= count;
+    }
+    Ok(())
 }
 
 /// Flat numeric tables are also accepted, without assuming that a sample index is
@@ -296,15 +373,18 @@ fn read_numeric_table(reader: SerializedFileReader<File>, path: &Path) -> Result
                 .unwrap_or_default(),
             metadata: Default::default(),
         };
-        channel.metadata.exact_integers = exact_signed[i]
-            .take()
-            .map(ExactIntegers::Signed)
-            .or_else(|| exact_unsigned[i].take().map(ExactIntegers::Unsigned));
-        if channel.metadata.exact_integers.is_none() {
+        if large_integer[i] {
+            channel.metadata.exact_integers = exact_signed[i]
+                .take()
+                .map(ExactIntegers::Signed)
+                .or_else(|| exact_unsigned[i].take().map(ExactIntegers::Unsigned));
             ensure!(
-                !large_integer[i],
-                "Parquet column '{}': sparse 64-bit integers require an explicit measurement schema to retain exact counts",
-                channel.name
+                channel.metadata.exact_integers.is_some(),
+                tr_fmt!(
+                    "Parquet-Spalte '{}': 64-Bit-Ganzzahlen mit Lücken brauchen ein explizites Messschema für exakte Zählwerte",
+                    "Parquet column '{}': sparse 64-bit integers require an explicit measurement schema to retain exact counts",
+                    channel.name
+                )
             );
         }
         dataset.channels.push(channel);

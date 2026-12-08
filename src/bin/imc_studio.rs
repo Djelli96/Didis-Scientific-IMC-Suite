@@ -34,12 +34,13 @@ replay and demo emit newline-delimited JSON for offline integration tests.
 Blocks are emitted in channel order, not real-time acquisition order.";
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1);
-    let command = args.next();
-    if command.is_none() || matches!(command.as_deref().and_then(OsStr::to_str), Some("-h" | "--help")) {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.is_empty() || args.iter().any(|argument| argument == "--help" || argument == "-h") {
         println!("{HELP}");
         return ExitCode::SUCCESS;
     }
+    let mut args = args.into_iter();
+    let command = args.next();
 
     let mut output = BufWriter::new(stdout().lock());
     match run(command.as_deref(), args, &mut output) {

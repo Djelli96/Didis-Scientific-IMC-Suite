@@ -207,8 +207,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         }
                     }
                     let data = &mut app.state.files[active];
-                    Arc::make_mut(&mut data.ds).channels.extend(added);
-                    data.revision = Arc::new(());
+                    data.extend_channels(added);
                     app.state.sync_selection();
                     for e in errors {
                         app.state.log(LogLevel::Error, e);
@@ -259,8 +258,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         }
                     }
                     let data = &mut app.state.files[active];
-                    Arc::make_mut(&mut data.ds).channels.extend(added);
-                    data.revision = Arc::new(());
+                    data.extend_channels(added);
                     app.state.sync_selection();
                 }
             });
@@ -330,7 +328,7 @@ fn export_controls(ui: &mut egui::Ui, app: &mut App, ds: &Arc<crate::data::Datas
                         && let Some(path) = rfd::FileDialog::new()
                             .set_title(tr!("Messdaten speichern", "Save measurements"))
                             .add_filter(label, &[extension])
-                            .set_file_name(format!("Messdaten.{extension}"))
+                            .set_file_name(tr_fmt!("Messdaten.{extension}", "Measurements.{extension}"))
                             .save_file()
                     {
                         let files: Vec<_> = if app.state.p.export_all_files {

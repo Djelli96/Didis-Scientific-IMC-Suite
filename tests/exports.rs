@@ -423,6 +423,26 @@ fn invalid_delimiter_does_not_replace_existing_conversion() {
 }
 
 #[test]
+fn csv_protects_text_headers_but_leaves_negative_numbers_numeric() {
+    let mut ds = dataset();
+    ds.channels[0].name = "=SUM(A1,A2)".into();
+    let mut bytes = Vec::new();
+    export::write_delimited(&ds, &mut bytes, &ExportOptions::default()).unwrap();
+    let csv = String::from_utf8(bytes).unwrap();
+    assert!(csv.lines().next().unwrap().contains("'=SUM(A1,A2)"));
+    assert!(csv.lines().last().unwrap().ends_with(",-2"));
+}
+
+#[test]
+fn cli_help_is_recognized_after_other_arguments() {
+    for binary in [env!("CARGO_BIN_EXE_imc_compare_runs"), env!("CARGO_BIN_EXE_imc_studio")] {
+        let result = Command::new(binary).args(["unrecognized", "--help"]).output().unwrap();
+        assert!(result.status.success());
+        assert!(!result.stdout.is_empty());
+    }
+}
+
+#[test]
 fn atomic_writer_preserves_existing_file_after_partial_failure() {
     let temp = TempDir::new();
     let destination = temp.0.join("preserve.csv");
@@ -479,7 +499,7 @@ fn inspection_reports_values_and_block_offsets_and_fails_strict_on_warnings() {
 
     std::fs::write(&input, [raw.as_slice(), b"trailing bytes"].concat()).unwrap();
     let output = inspect();
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["status"], "warning");
     assert_eq!(report["diagnostics"][0]["code"], "import_warning");

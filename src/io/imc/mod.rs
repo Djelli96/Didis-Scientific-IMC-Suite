@@ -188,7 +188,10 @@ fn build_channel(
     if let Some(t) = ycomp.trigger.or(g.trigger).or(file.global_trigger) {
         metadata.properties.insert("trigger_time_original".into(), t.to_string());
         if metadata.trigger_time.is_none() {
-            warnings.push(format!("Channel '{name}': invalid NT trigger date or AddTime"));
+            warnings.push(tr_fmt!(
+                "Kanal '{name}': ungültiges NT-Triggerdatum oder ungültiger AddTime-Wert",
+                "Channel '{name}': invalid NT trigger date or AddTime"
+            ));
         }
     }
     let (x, x_is_time, x_unit, source_x_unit, dx_file) = if let Some(xc) = xcomp {
@@ -303,7 +306,10 @@ fn trigger_utc(t: TriggerTime, add_time: f64) -> Option<String> {
 }
 
 fn describe_channel(r: &ChannelReport) -> String {
-    let fs = r.sample_rate_hz.map(|f| format!("{f:.6} Hz")).unwrap_or_else(|| "unbekannt".into());
+    let fs = r
+        .sample_rate_hz
+        .map(|f| format!("{f:.6} Hz"))
+        .unwrap_or_else(|| tr!("unbekannt", "unknown").into());
     tr_fmt!(
         "Kanal '{}': {} Werte ({}), Einheit '{}', dx = {} {} → Abtastrate {fs}{}",
         "Channel '{}': {} samples ({}), unit '{}', dx = {} {} → sample rate {fs}{}",
@@ -314,7 +320,12 @@ fn describe_channel(r: &ChannelReport) -> String {
         r.dx_file,
         r.x_unit_file,
         if r.scaled {
-            format!(", skaliert mit Faktor {} / Offset {}", r.factor, r.offset)
+            tr_fmt!(
+                ", skaliert mit Faktor {} / Offset {}",
+                ", scaled with factor {} / offset {}",
+                r.factor,
+                r.offset
+            )
         } else {
             String::new()
         }
@@ -536,6 +547,7 @@ mod tests {
         key(&mut out, "CN", 1, b"0,0,1,3,lsb");
         key(&mut out, "CN", 1, b"0,0,2,3,bit");
         samples(&mut out, &[1, 0, 2, 0, 3, 0]);
+        assert!(parse::parse_structure(&out).unwrap().groups[0].is_digital);
         let (ds, _) = read_bytes(&out).unwrap();
         assert_eq!(ds.channels[0].values, vec![1.0, 0.0, 1.0]);
         assert_eq!(ds.channels[1].values, vec![0.0, 1.0, 1.0]);
@@ -568,7 +580,7 @@ mod tests {
         assert_eq!(ds.metadata.groups[&7].comment, "comment");
         assert_eq!(ds.metadata.language, "0x0419");
         assert!(ds.metadata.properties.keys().any(|key| key.starts_with("NE@")));
-        assert!(ds.notes.iter().any(|note| note.contains("BUS/event")));
+        assert!(ds.notes.iter().any(|note| note.contains("BUS-/Event") || note.contains("BUS/event")));
     }
 
     #[test]

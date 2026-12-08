@@ -35,8 +35,13 @@ pub fn sosfilt_zi(sos: &[Sos]) -> Vec<[f64; 2]> {
         .collect()
 }
 
-/// Nullphasige Filterung (Vorwärts und rückwärts).
+/// Nullphasige Filterung (Vorwärts und rückwärts), nur für endliche Eingangswerte.
 pub fn sosfiltfilt(sos: &[Sos], x: &[f64]) -> anyhow::Result<Vec<f64>> {
+    debug_assert!(
+        x.iter().all(|value| value.is_finite()),
+        "{}",
+        tr!("SOS-Filter braucht endliche Messwerte", "SOS filter requires finite samples")
+    );
     let n = x.len();
     let padlen = 3 * (2 * sos.len() + 1);
     anyhow::ensure!(
@@ -71,6 +76,16 @@ mod tests {
     use super::super::design::*;
     use super::*;
     use std::f64::consts::PI;
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic]
+    fn zero_phase_filter_rejects_nonfinite_input_in_debug_builds() {
+        let sos = design(4, Prototype::Butterworth, Band::Lowpass(50.0), 1000.0).unwrap();
+        let mut values = vec![1.0; 50];
+        values[15] = f64::NAN;
+        let _ = sosfiltfilt(&sos, &values);
+    }
 
     #[test]
     fn lowpass_removes_high_tone_without_phase_shift() {

@@ -15,12 +15,11 @@ pub fn parse_structure(buf: &[u8]) -> Result<ImcFile> {
     };
     let mut current_group_name = String::new();
     let mut pending_cd: Option<CdInfo> = None;
-    let mut pending_nt: Option<TriggerTime> = None;
 
     for key in &keys {
         file.key_list.push((key.name_str(), key.version, key.offset, key.content.len()));
-        if let Err(e) = handle_key(&mut file, key, &mut current_group_name, &mut pending_cd, &mut pending_nt) {
-            let msg = format!("Key {} @ {}: {e}", key.name_str(), key.offset);
+        if let Err(e) = handle_key(&mut file, key, &mut current_group_name, &mut pending_cd) {
+            let msg = tr_fmt!("Key {} @ {}: {e}", "Key {} @ {}: {e}", key.name_str(), key.offset);
             if key.is_critical() && matches!(&key.name, b"CP" | b"Cb" | b"CS" | b"CD") {
                 anyhow::bail!(msg);
             }
@@ -36,13 +35,7 @@ pub fn parse_structure(buf: &[u8]) -> Result<ImcFile> {
     Ok(file)
 }
 
-fn handle_key(
-    file: &mut ImcFile,
-    key: &RawKey<'_>,
-    group_name: &mut String,
-    pending_cd: &mut Option<CdInfo>,
-    pending_nt: &mut Option<TriggerTime>,
-) -> Result<()> {
+fn handle_key(file: &mut ImcFile, key: &RawKey<'_>, group_name: &mut String, pending_cd: &mut Option<CdInfo>) -> Result<()> {
     match &key.name {
         b"CF" => {
             file.format_version = key.version;
@@ -53,7 +46,13 @@ fn handle_key(
             let mut f = Fields::new(key.content, "CK");
             let _ = f.int();
             if f.int().unwrap_or(1) != 1 {
-                file.warnings.push("CK: Datei wurde nicht korrekt abgeschlossen (Messung abgebrochen?)".into());
+                file.warnings.push(
+                    tr!(
+                        "CK: Datei wurde nicht korrekt abgeschlossen (Messung abgebrochen?)",
+                        "CK: the file was not closed correctly (recording interrupted?)"
+                    )
+                    .into(),
+                );
             }
         }
         b"NO" => {
@@ -78,7 +77,10 @@ fn handle_key(
             if let Some(codepage) = file.codepage.as_deref().filter(|c| *c != "0")
                 && codepage_encoding(codepage).is_none()
             {
-                file.warnings.push(format!("NL: unsupported codepage {codepage}; Windows-1252 fallback used"));
+                file.warnings.push(tr_fmt!(
+                    "NL: unbekannte Codepage {codepage}; Windows-1252 als Ersatz verwendet",
+                    "NL: unsupported codepage {codepage}; Windows-1252 fallback used"
+                ));
             }
         }
         b"CB" => {
@@ -119,7 +121,7 @@ fn handle_key(
             file.groups.push(ChannelGroup {
                 cg: Some(cg),
                 cd: pending_cd.clone(),
-                trigger: (*pending_nt).or(file.global_trigger),
+                trigger: file.global_trigger,
                 group_name: group_name.clone(),
                 ..Default::default()
             });
@@ -226,7 +228,7 @@ fn handle_key(
             let g = current_group(file)?;
             g.name = name;
             g.comment = comment;
-            g.is_digital = index_bit == 1;
+            g.is_digital = index_bit != 0;
         }
         b"CS" => {
             // Inhalt: "<index>,<binärdaten>"
@@ -259,8 +261,11 @@ fn handle_key(
         b"ND" | b"NU" | b"Np" | b"NE" | b"Ca" | b"CZ" | b"CV" | b"Cv" | b"Ce" => {
             retain_key(file, key);
             if matches!(&key.name, b"NE" | b"CV" | b"Cv" | b"Ce") {
-                file.warnings
-                    .push(format!("{}: BUS/event descriptors retained; decoding is not supported", key.name_str()));
+                file.warnings.push(tr_fmt!(
+                    "{}: BUS-/Event-Beschreibungen erhalten; Dekodierung wird nicht unterstützt",
+                    "{}: BUS/event descriptors retained; decoding is not supported",
+                    key.name_str()
+                ));
             }
         }
         other => {
@@ -365,7 +370,13 @@ fn parse_cb_buffers(bytes: &[u8], n: usize, user_bytes: usize, has_event_field: 
 
 fn current_group(file: &mut ImcFile) -> Result<&mut ChannelGroup> {
     if file.groups.is_empty() {
-        file.warnings.push("Komponente vor dem ersten CG-Key – implizite Gruppe angelegt".into());
+        file.warnings.push(
+            tr!(
+                "Komponente vor dem ersten CG-Key – implizite Gruppe angelegt",
+                "Component before the first CG key; created an implicit group"
+            )
+            .into(),
+        );
         file.groups.push(ChannelGroup::default());
     }
     Ok(file.groups.last_mut().unwrap())
@@ -374,8 +385,13 @@ fn current_group(file: &mut ImcFile) -> Result<&mut ChannelGroup> {
 fn current_component(file: &mut ImcFile) -> Result<&mut Component> {
     let needs_implicit = file.groups.last().map(|g| g.components.is_empty()).unwrap_or(true);
     if needs_implicit {
-        file.warnings
-            .push("CP/Cb/CR ohne vorangehenden CC-Key – implizite Komponente 1 angelegt".into());
+        file.warnings.push(
+            tr!(
+                "CP/Cb/CR ohne vorangehenden CC-Key – implizite Komponente 1 angelegt",
+                "CP/Cb/CR without a preceding CC key; created implicit component 1"
+            )
+            .into(),
+        );
         current_group(file)?.components.push(Component {
             index: 1,
             ..Default::default()

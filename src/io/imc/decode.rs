@@ -182,7 +182,15 @@ pub fn apply_scaling(values: &mut [f64], cr: Option<&CrInfo>, fmt: NumberFormat,
         }
         return (1.0, 0.0, false);
     };
-    let factor = if cr.factor == 0.0 { 1.0 } else { cr.factor };
+    let factor = if cr.factor == 0.0 {
+        warnings.push(tr_fmt!(
+            "Kanal '{channel}': CR-Faktor ist null; stattdessen wird Faktor 1 verwendet.",
+            "Channel '{channel}': CR factor is zero; using 1 instead."
+        ));
+        1.0
+    } else {
+        cr.factor
+    };
     let trivial = factor == 1.0 && cr.offset == 0.0;
     let apply = !trivial && (cr.transform || fmt.is_integer());
     if apply {
@@ -202,6 +210,25 @@ pub fn apply_scaling(values: &mut [f64], cr: Option<&CrInfo>, fmt: NumberFormat,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_cr_factor_replacement_records_a_warning() {
+        let mut values = [20.0];
+        let mut warnings = Vec::new();
+        let calibration = CrInfo {
+            transform: true,
+            factor: 0.0,
+            offset: 2.0,
+            calibrated: true,
+            unit: "V".into(),
+        };
+        assert_eq!(
+            apply_scaling(&mut values, Some(&calibration), NumberFormat::I16, &mut warnings, "Test"),
+            (1.0, 2.0, true)
+        );
+        assert_eq!(values, [22.0]);
+        assert_eq!(warnings.len(), 1);
+    }
 
     #[test]
     fn decode_formats() {

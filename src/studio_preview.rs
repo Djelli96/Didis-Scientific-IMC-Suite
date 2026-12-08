@@ -105,9 +105,22 @@ impl StreamPreview {
             trigger_time,
         } = event
         {
-            ensure!(matches!(self.state, StreamState::Connected), "Duplicate stream start");
-            ensure!(protocol == 1, "Unsupported preview protocol: {protocol}");
-            ensure!((1..=MAX_CHANNELS).contains(&channels), "Preview requires between 1 and {MAX_CHANNELS} channels");
+            ensure!(
+                matches!(self.state, StreamState::Connected),
+                tr!("Doppelter Stream-Start", "Duplicate stream start")
+            );
+            ensure!(
+                protocol == 1,
+                tr_fmt!("Nicht unterstütztes Vorschauprotokoll: {protocol}", "Unsupported preview protocol: {protocol}")
+            );
+            ensure!(
+                (1..=MAX_CHANNELS).contains(&channels),
+                tr_fmt!(
+                    "Die Vorschau benötigt 1 bis {MAX_CHANNELS} Kanäle",
+                    "Preview requires between 1 and {MAX_CHANNELS} channels"
+                )
+            );
+            validate_preview_trigger(trigger_time.as_deref())?;
             self.mode = mode;
             self.source = source;
             self.declared = channels;
@@ -117,7 +130,10 @@ impl StreamPreview {
             self.state = StreamState::Receiving;
             return Ok(());
         }
-        ensure!(matches!(self.state, StreamState::Receiving), "Expected stream start before data");
+        ensure!(
+            matches!(self.state, StreamState::Receiving),
+            tr!("Stream-Start vor Messdaten erwartet", "Expected stream start before data")
+        );
         match event {
             Event::Started { .. } => unreachable!(),
             Event::Channel {
@@ -131,8 +147,9 @@ impl StreamPreview {
             } => {
                 ensure!(
                     self.channels.len() < self.declared && !self.channels.contains_key(&id),
-                    "Unexpected or duplicate channel {id}"
+                    tr_fmt!("Unerwarteter oder doppelter Kanal {id}", "Unexpected or duplicate channel {id}")
                 );
+                validate_preview_trigger(trigger_time.as_deref())?;
                 self.channels.insert(
                     id,
                     PreviewChannel {
@@ -153,19 +170,36 @@ impl StreamPreview {
                 }
             }
             Event::Samples { channel, start, x, y } => {
-                ensure!(!x.is_empty() && x.len() == y.len() && x.len() <= MAX_CHUNK, "Invalid preview chunk length");
-                ensure!(x.iter().all(|value| value.is_finite()), "Non-finite preview X coordinate");
-                let trace = self.channels.get_mut(&channel).context("Samples reference an undeclared channel")?;
-                ensure!(!trace.done && start >= trace.next, "Duplicate or out-of-order preview samples");
-                let end = start.checked_add(x.len()).context("Preview index overflow")?;
+                ensure!(
+                    !x.is_empty() && x.len() == y.len() && x.len() <= MAX_CHUNK,
+                    tr!("Ungültige Größe des Vorschau-Blocks", "Invalid preview chunk length")
+                );
+                ensure!(
+                    x.iter().all(|value| value.is_finite()),
+                    tr!("Nicht endliche X-Koordinate in der Vorschau", "Non-finite preview X coordinate")
+                );
+                let trace = self.channels.get_mut(&channel).context(tr!(
+                    "Werte verweisen auf einen nicht deklarierten Kanal",
+                    "Samples reference an undeclared channel"
+                ))?;
+                ensure!(
+                    !trace.done && start >= trace.next,
+                    tr!("Doppelte oder falsch sortierte Vorschauwerte", "Duplicate or out-of-order preview samples")
+                );
+                let end = start
+                    .checked_add(x.len())
+                    .context(tr!("Indexüberlauf in der Vorschau", "Preview index overflow"))?;
                 ensure!(
                     trace.expected.is_none_or(|expected| end <= expected),
-                    "Preview exceeds the declared sample count"
+                    tr!("Vorschau enthält mehr Werte als angekündigt", "Preview exceeds the declared sample count")
                 );
                 if trace.time_axis {
                     ensure!(
                         trace.points.back().is_none_or(|last| last[0] < x[0]) && x.windows(2).all(|pair| pair[0] < pair[1]),
-                        "Preview time coordinates must be strictly increasing"
+                        tr!(
+                            "Zeitkoordinaten der Vorschau müssen streng steigen",
+                            "Preview time coordinates must be strictly increasing"
+                        )
                     );
                 }
                 if start > trace.next {
@@ -184,14 +218,20 @@ impl StreamPreview {
             Event::Trigger { channel, timestamp } => {
                 ensure!(
                     channel.is_none_or(|id| self.channels.contains_key(&id)),
-                    "Trigger references an undeclared channel"
+                    tr!(
+                        "Trigger verweist auf einen nicht deklarierten Kanal",
+                        "Trigger references an undeclared channel"
+                    )
                 );
-                chrono::DateTime::parse_from_rfc3339(&timestamp).context("Invalid trigger timestamp")?;
+                validate_preview_trigger(Some(&timestamp))?;
                 self.push_trigger(channel, timestamp);
             }
             Event::ChannelFinished { channel } => {
-                let trace = self.channels.get_mut(&channel).context("Unknown completed channel")?;
-                ensure!(!trace.done, "Duplicate channel completion");
+                let trace = self
+                    .channels
+                    .get_mut(&channel)
+                    .context(tr!("Unbekannter abgeschlossener Kanal", "Unknown completed channel"))?;
+                ensure!(!trace.done, tr!("Doppelter Kanalabschluss", "Duplicate channel completion"));
                 if let Some(expected) = trace.expected {
                     trace.missing += expected - trace.next;
                 }
@@ -200,7 +240,10 @@ impl StreamPreview {
             Event::Finished { channels } => {
                 ensure!(
                     channels == self.declared && self.channels.len() == channels && self.channels.values().all(|channel| channel.done),
-                    "Preview ended before all channels were completed"
+                    tr!(
+                        "Vorschau beendet, bevor alle Kanäle abgeschlossen waren",
+                        "Preview ended before all channels were completed"
+                    )
                 );
                 self.state = StreamState::Finished;
             }
@@ -214,6 +257,13 @@ impl StreamPreview {
         }
         self.triggers.push_back((channel, timestamp));
     }
+}
+
+fn validate_preview_trigger(timestamp: Option<&str>) -> Result<()> {
+    if let Some(timestamp) = timestamp {
+        chrono::DateTime::parse_from_rfc3339(timestamp).context(tr!("Ungültiger Triggerzeitstempel", "Invalid trigger timestamp"))?;
+    }
+    Ok(())
 }
 
 pub struct PreviewListener {
@@ -232,7 +282,9 @@ impl PreviewListener {
         let stop = Arc::new(AtomicBool::new(false));
         let shared_state = Arc::clone(&state);
         let shared_stop = Arc::clone(&stop);
+        let language = crate::locale::Language::current();
         thread::Builder::new().name("measurement-preview".into()).spawn(move || {
+            language.set();
             let result = run_listener(listener, &shared_state, &shared_stop);
             if let Ok(mut state) = shared_state.lock() {
                 match result {
@@ -291,8 +343,11 @@ fn receive(socket: TcpStream, state: &Mutex<StreamPreview>, stop: &AtomicBool) -
         match (&mut reader).take(remaining).read_until(b'\n', &mut line) {
             Ok(0) if line.is_empty() => break,
             Ok(_) => {
-                ensure!(line.len() <= MAX_FRAME && line.ends_with(b"\n"), "Incomplete or oversized preview record");
-                let event = serde_json::from_slice(&line).context("Invalid preview JSON event")?;
+                ensure!(
+                    line.len() <= MAX_FRAME && line.ends_with(b"\n"),
+                    tr!("Unvollständiger oder zu großer Vorschaueintrag", "Incomplete or oversized preview record")
+                );
+                let event = serde_json::from_slice(&line).context(tr!("Ungültiges JSON-Vorschauereignis", "Invalid preview JSON event"))?;
                 line.clear();
                 let mut preview = state.lock().expect("preview mutex poisoned");
                 preview.apply(event)?;
@@ -301,7 +356,7 @@ fn receive(socket: TcpStream, state: &Mutex<StreamPreview>, stop: &AtomicBool) -
                 }
             }
             Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                ensure!(line.len() <= MAX_FRAME, "Oversized preview record");
+                ensure!(line.len() <= MAX_FRAME, tr!("Vorschaueintrag ist zu groß", "Oversized preview record"));
             }
             Err(error) => return Err(error.into()),
         }
@@ -376,4 +431,20 @@ mod tests {
                 .is_err()
         );
     }
+}
+#[test]
+fn preview_rejects_malformed_start_and_channel_trigger_timestamps() {
+    let mut preview = StreamPreview {
+        state: StreamState::Connected,
+        ..Default::default()
+    };
+    let invalid = r#"{"event":"started","protocol":1,"mode":"simulation","source":"demo","channels":1,"trigger_time":"yesterday"}"#;
+    assert!(preview.apply(serde_json::from_str(invalid).unwrap()).is_err());
+    assert!(matches!(preview.state, StreamState::Connected));
+    let valid = r#"{"event":"started","protocol":1,"mode":"simulation","source":"demo","channels":1,"trigger_time":"2026-01-01T00:00:00Z"}"#;
+    preview.apply(serde_json::from_str(valid).unwrap()).unwrap();
+    let invalid = r#"{"event":"channel","id":0,"name":"I","unit":"A","x_unit":"s","x_is_time":true,"trigger_time":"yesterday"}"#;
+    assert!(preview.apply(serde_json::from_str(invalid).unwrap()).is_err());
+    assert!(preview.channels.is_empty());
+    assert_eq!(preview.triggers.len(), 1);
 }

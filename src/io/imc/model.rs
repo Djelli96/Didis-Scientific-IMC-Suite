@@ -223,11 +223,11 @@ impl NumberFormat {
             8 => "float64",
             9 => tr!("imc transitional (nicht unterstützt)", "imc transitional (unsupported)"),
             10 => tr!("Zeitstempel ASCII (nicht unterstützt)", "ASCII timestamp (unsupported)"),
-            11 => "2-Byte digital",
+            11 => tr!("Digitalwort (2 Byte)", "Digital word (2 bytes)"),
             12 => "uint64",
             13 => "uint48",
             14 => "int64",
-            _ => "unbekannt",
+            _ => tr!("unbekannt", "unknown"),
         }
     }
 }

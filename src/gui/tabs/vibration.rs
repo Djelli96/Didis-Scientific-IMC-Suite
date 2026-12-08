@@ -192,7 +192,8 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
 fn velocity_channel(app: &mut App) {
     let Some(data) = app.state.active_data() else { return };
     let revision = data.revision.clone();
-    let Some(source) = data.ds.channels.get(app.state.primary) else { return };
+    let source_index = app.state.primary;
+    let Some(source) = data.ds.channels.get(source_index) else { return };
     let source_name = source.name.clone();
     let source_grid = match source.x {
         XAxis::Uniform { dx, x0 } => Some((dx, x0, source.len())),
@@ -200,6 +201,7 @@ fn velocity_channel(app: &mut App) {
     };
     let mut metadata = source.metadata.for_derived_channel(true);
     metadata.trigger_time = metadata.trigger_time.or_else(|| data.ds.trigger_time.clone());
+    let dataset = data.ds.clone();
     let (f1, f2) = (app.state.p.f_low, app.state.p.f_high);
     let Some(s) = primary(app) else { return };
     metadata.derivation = Some(crate::data::Derivation::new(
@@ -216,7 +218,8 @@ fn velocity_channel(app: &mut App) {
         metadata.segments.clear();
     }
     app.spawn_analysis(tr_fmt!("Geschwindigkeit aus {}", "Velocity from {}", s.name), move || {
-        let v = norms::velocity_mm_s(&s, f1, f2)?;
+        let mut v = norms::velocity_mm_s(&s, f1, f2)?;
+        restore_velocity_gaps(&dataset.channels[source_index].values, &mut v);
         let channel = Channel {
             name: format!("{} v", s.name),
             unit: "mm/s".into(),
@@ -240,6 +243,17 @@ fn velocity_channel(app: &mut App) {
             result: None,
         })
     });
+}
+
+fn restore_velocity_gaps(source: &[f64], velocity: &mut [f64]) {
+    // Signal::from_channel trims leading/trailing nonfinite samples before
+    // filtering, so the first output sample matches the first valid input.
+    let first = source.iter().position(|sample| sample.is_finite()).unwrap_or(source.len());
+    for (original, output) in source[first..].iter().zip(velocity) {
+        if !original.is_finite() {
+            *output = f64::NAN;
+        }
+    }
 }
 
 fn order_action(app: &mut App) {
@@ -275,5 +289,19 @@ fn order_action(app: &mut App) {
                 Ok(vec![vibration::order_analysis(&s, SpeedSource::Constant(rpm), max_order)?])
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derived_velocity_retains_original_gaps_after_signal_trimming() {
+        let measurements = [f64::NAN, 1.0, f64::NAN, 4.0, f64::INFINITY, 2.0, f64::NAN];
+        let mut velocity = [3.0; 5];
+        restore_velocity_gaps(&measurements, &mut velocity);
+        assert_eq!([velocity[0], velocity[2], velocity[4]], [3.0; 3]);
+        assert!(velocity[1].is_nan() && velocity[3].is_nan());
     }
 }

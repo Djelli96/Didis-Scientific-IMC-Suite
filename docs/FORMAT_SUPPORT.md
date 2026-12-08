@@ -90,7 +90,7 @@ Eingabedatei fehlschlägt. Ein Fehler ergibt einen Exitcode ungleich null.
 `imc-info --json` liefert eine versionierte Diagnose auch bei Importfehlern.
 Mit `--keys` werden Blockkennungen und Bytepositionen ausgegeben, mit
 `--values N` bis zu N X/Y-Paare pro Kanal. `--strict` behandelt
-Importhinweise für automatisierte Prüfungen als Warnstatus mit Exitcode 2;
+Importhinweise für automatisierte Prüfungen als Warnstatus mit Exitcode 3;
 Datei- und Importfehler ergeben Exitcode 1.
 
 Abgeleitete Kanäle enthalten Operation, Eingangskanalnamen, relevante
@@ -103,7 +103,9 @@ die Metadaten ohne Messwert-Arrays als JSON kopiert werden.
 Für strukturierte RN1- und RC5-Dateien liest `imc-info FILE --preview --json`
 den Kanalindex, nicht die Samplearrays. `imc_convert --channel NAME` wählt
 einen exakten Anzeigenamen aus und kann wiederholt werden. `--time-window A B`
-begrenzt Zeitkanäle auf das inklusive Intervall in Sekunden, ohne zu
+begrenzt Zeitkanäle auf das inklusive Intervall in Sekunden, relativ zu
+jedem einzelnen Kanal. Es erfolgt kein Abgleich mit den absoluten Triggerzeiten oder
+zwischen den Kanälen. Der Import erfolgt, ohne zu
 interpolieren oder die X-Achse auf null zu verschieben. Bei expliziten Zeitachsen
 werden die X-Werte zur Validierung gelesen, bei gleichmäßigem Raster wird der
 gewählte Bereich direkt adressiert. Zeitlich beschnittene Ausgaben dokumentieren

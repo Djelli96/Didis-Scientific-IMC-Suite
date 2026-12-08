@@ -521,7 +521,8 @@ pub fn validate_window(channel: &Channel, window: Option<[f64; 2]>) -> Result<f6
 }
 
 fn validate_segment_coverage(channel: &Channel, start: f64, end: f64) -> Result<()> {
-    let segments: Vec<_> = channel.metadata.segments.iter().filter(|segment| segment.len > 0).collect();
+    let mut segments: Vec<_> = channel.metadata.segments.iter().filter(|segment| segment.len > 0).collect();
+    segments.sort_by_key(|segment| segment.start);
     for pair in segments.windows(2) {
         let [left, right] = pair else { unreachable!("window size is two") };
         let boundary = left.start + left.len;
@@ -732,6 +733,8 @@ mod tests {
 
         recording.x = XAxis::Explicit(vec![0.0, 0.25, 0.5, 0.75]);
         recording.metadata.segments[1].x0 = 0.5;
+        assert_eq!(validate_window(&recording, None).unwrap(), 0.0);
+        recording.metadata.segments.reverse();
         assert_eq!(validate_window(&recording, None).unwrap(), 0.0);
     }
 

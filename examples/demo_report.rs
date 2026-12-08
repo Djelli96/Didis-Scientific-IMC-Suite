@@ -50,7 +50,7 @@ fn main() -> Result<()> {
     let mut sections = vec![
         statistics::statistics_table(&[acc.clone(), u.clone(), i.clone(), strain.clone(), temp.clone()]),
         timedomain::time_domain(&acc),
-        frequency::fft_analysis(&acc, Window::Hann, 5),
+        frequency::fft_analysis(&acc, Window::Hann, 5)?,
         norms::iso_10816(&acc, norms::MachineClass::Iso10816_3Group2Rigid, 10.0)?,
         vibration::integration_analysis(&acc, 10.0, 1000.0)?,
         vibration::diagnostics(&acc),

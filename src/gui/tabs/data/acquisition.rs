@@ -1,11 +1,15 @@
-use std::sync::{Arc, OnceLock, Weak};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Arc, OnceLock, Weak},
+};
 
 use eframe::egui;
 use egui_plot::{Line, Plot, Points, VLine};
 
 use crate::{
-    analysis::acquisition::{self, AcquisitionReview, BoundaryKind, ChannelReview, TimeAxis, TriggerStamp},
+    analysis::acquisition::{self, AcquisitionReview, BoundaryKind, ChannelReview, SegmentSpan, TimeAxis, TriggerStamp},
     data::Dataset,
+    locale::Language,
     report::fmt_num,
 };
 
@@ -33,12 +37,16 @@ pub(super) fn show(ui: &mut egui::Ui, dataset: &Arc<Dataset>) {
                     outcome: Arc::new(OnceLock::new()),
                 };
                 let (dataset, outcome, ctx_on_finish) = (dataset.clone(), job.outcome.clone(), ctx.clone());
+                let language = Language::current();
                 if let Err(error) = std::thread::Builder::new().name("acquisition-review".into()).spawn(move || {
-                    let report = acquisition::inspect(&dataset);
-                    let _ = outcome.set(Ok(report));
+                    language.set();
+                    let _ = outcome.set(inspect_caught(|| acquisition::inspect(&dataset)));
                     ctx_on_finish.request_repaint();
                 }) {
-                    let _ = job.outcome.set(Err(error.to_string()));
+                    let _ = job.outcome.set(Err(tr_fmt!(
+                        "Aufnahmeprüfung konnte nicht gestartet werden: {error}",
+                        "Could not start acquisition review: {error}"
+                    )));
                 }
                 ctx.data_mut(|memory| memory.insert_temp(id, job.clone()));
                 job
@@ -52,6 +60,17 @@ pub(super) fn show(ui: &mut egui::Ui, dataset: &Arc<Dataset>) {
             None => calculating(ui),
         }
     });
+}
+
+fn inspect_caught(inspect: impl FnOnce() -> AcquisitionReview) -> Result<AcquisitionReview, String> {
+    catch_unwind(AssertUnwindSafe(inspect)).map_err(|panic| {
+        let detail = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or(tr!("unbekannte Ursache", "unknown cause"));
+        tr_fmt!("Aufnahmeprüfung fehlgeschlagen: {detail}", "Acquisition review failed: {detail}")
+    })
 }
 
 fn calculating(ui: &mut egui::Ui) {
@@ -291,32 +310,33 @@ fn seconds(value: f64) -> String {
     format!("{} s", fmt_num(value))
 }
 
+fn timeline_ranges(segments: &[SegmentSpan], observed: Option<[f64; 2]>) -> Vec<(Option<usize>, [f64; 2])> {
+    if segments.is_empty() {
+        return observed.into_iter().map(|range| (None, range)).collect();
+    }
+    segments
+        .iter()
+        .filter_map(|segment| segment.observed_range_s.map(|range| (Some(segment.number), range)))
+        .collect()
+}
+
 fn show_timeline(ui: &mut egui::Ui, id: egui::Id, channel: &ChannelReview) {
     const PLOT_SEGMENTS: usize = 128;
     let color = ui.visuals().selection.stroke.color;
     let trigger_color = ui.visuals().warn_fg_color;
-    let ranges: Vec<_> = if channel.segments.is_empty() {
-        channel.observed_range_s.into_iter().collect()
-    } else {
-        channel
-            .segments
-            .iter()
-            .take(PLOT_SEGMENTS)
-            .filter_map(|segment| segment.observed_range_s)
-            .collect()
-    };
+    let segments = &channel.segments[..channel.segments.len().min(PLOT_SEGMENTS)];
+    let ranges = timeline_ranges(segments, channel.observed_range_s);
     Plot::new(id.with("relative-timeline"))
         .height(125.0)
         .show_axes([true, false])
         .show_grid([true, false])
         .x_axis_label(tr!("Kanalrelative Zeit (s)", "Channel-relative time (s)"))
         .show(ui, |plot| {
-            for (i, [start, end]) in ranges.into_iter().enumerate() {
-                let name = if channel.segments.is_empty() {
-                    tr!("Beobachteter Zeitbereich", "Observed time range").into()
-                } else {
-                    format!("Segment {}", channel.segments[i].number)
-                };
+            for (number, [start, end]) in ranges {
+                let name = number.map_or_else(
+                    || tr!("Beobachteter Zeitbereich", "Observed time range").into(),
+                    |number| tr_fmt!("Segment {number}", "Segment {number}"),
+                );
                 if start == end {
                     plot.points(Points::new(name, vec![[start, 0.0]]).radius(3.0).color(color));
                 } else {
@@ -332,5 +352,35 @@ fn show_timeline(ui: &mut egui::Ui, id: egui::Id, channel: &ChannelReview) {
             "Kurve: erste {PLOT_SEGMENTS} Segmente. Vollständige Liste unten.",
             "Timeline: first {PLOT_SEGMENTS} segments. See complete list below."
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acquisition_panic_becomes_a_completed_error() {
+        let error = inspect_caught(|| panic!("fixture failure")).unwrap_err();
+        assert!(error.contains("fixture failure"));
+    }
+
+    #[test]
+    fn timeline_keeps_the_original_number_after_skipping_an_unplottable_segment() {
+        let segments = [
+            SegmentSpan {
+                number: 2,
+                first_sample: 0,
+                samples: 1,
+                observed_range_s: None,
+            },
+            SegmentSpan {
+                number: 7,
+                first_sample: 1,
+                samples: 2,
+                observed_range_s: Some([10.0, 11.0]),
+            },
+        ];
+        assert_eq!(timeline_ranges(&segments, None), vec![(Some(7), [10.0, 11.0])]);
     }
 }

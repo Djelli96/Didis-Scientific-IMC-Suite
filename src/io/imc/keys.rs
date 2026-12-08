@@ -70,7 +70,11 @@ pub fn tokenize(buf: &[u8]) -> Result<(Vec<RawKey<'_>>, Vec<String>)> {
                             "No IMC keys found; this is not a valid IMC RAW file"
                         ));
                     }
-                    warnings.push(format!("{} Bytes am Dateiende ignoriert", buf.len() - pos));
+                    warnings.push(tr_fmt!(
+                        "{} Bytes am Dateiende ignoriert",
+                        "Ignored {} bytes at the end of the file",
+                        buf.len() - pos
+                    ));
                     break;
                 }
             }
@@ -78,20 +82,36 @@ pub fn tokenize(buf: &[u8]) -> Result<(Vec<RawKey<'_>>, Vec<String>)> {
 
         let offset = pos;
         if pos + 4 > buf.len() {
-            warnings.push("Abgeschnittener Key am Dateiende ignoriert".into());
+            warnings.push(tr!("Abgeschnittener Key am Dateiende ignoriert", "Ignored a truncated key at the end of the file").into());
             break;
         }
         let name = [buf[pos + 1], buf[pos + 2]];
-        if buf[pos + 3] != b',' || !matches!(name[0], b'C' | b'N') || !name[1].is_ascii_alphabetic() {
-            bail!(tr_fmt!("Ungültiger Key-Kopf an Position {pos}", "Invalid key header at position {pos}"));
-        }
-        let mut p = pos + 4;
-        let version = read_int(buf, &mut p)
-            .and_then(|version| Ok(u32::try_from(version)?))
-            .map_err(|e| anyhow::anyhow!("Key {} @ {offset}: Version: {e}", show(&name)))?;
-        let length = read_int(buf, &mut p)
-            .map_err(|e| anyhow::anyhow!("{}", tr_fmt!("Key {} @ {offset}: Länge: {e}", "Key {} @ {offset}: length: {e}", show(&name))))?;
-        let content_offset = p;
+        let header = (|| -> Result<_> {
+            anyhow::ensure!(
+                buf[pos + 3] == b',' && matches!(name[0], b'C' | b'N') && name[1].is_ascii_alphabetic(),
+                tr!("Ungültige Key-Kennung", "Invalid key identifier")
+            );
+            let mut p = pos + 4;
+            let version = u32::try_from(read_int(buf, &mut p)?)?;
+            let length = read_int(buf, &mut p)?;
+            Ok((version, length, p))
+        })();
+        let (version, length, content_offset) = match header {
+            Ok(header) => header,
+            Err(error) => {
+                let next = find_next_key_start(buf, pos + 1).unwrap_or(buf.len());
+                let warning = tr_fmt!(
+                    "Ungültiger Key-Kopf an Position {pos}: {error}; Bytes bis {next} übersprungen",
+                    "Invalid key header at position {pos}: {error}; skipped bytes up to {next}"
+                );
+                if keys.is_empty() && next == buf.len() {
+                    bail!(warning);
+                }
+                warnings.push(warning);
+                pos = next;
+                continue;
+            }
+        };
         let available = buf.len() - content_offset;
         if length > available as u64 {
             warnings.push(tr_fmt!(
@@ -115,7 +135,11 @@ pub fn tokenize(buf: &[u8]) -> Result<(Vec<RawKey<'_>>, Vec<String>)> {
             if buf[pos] == b';' {
                 pos += 1;
             } else {
-                warnings.push(format!("Key {} @ {offset}: kein ';' am Ende des Keys", show(&name)));
+                warnings.push(tr_fmt!(
+                    "Key {} @ {offset}: kein ';' am Ende des Keys",
+                    "Key {} @ {offset}: missing final ';'",
+                    show(&name)
+                ));
             }
         }
     }
@@ -128,12 +152,12 @@ fn read_int(buf: &[u8], p: &mut usize) -> Result<u64> {
     let start = *p;
     while *p < buf.len() && buf[*p] != b',' {
         if *p - start > 24 {
-            bail!("Feld zu lang");
+            bail!(tr!("Feld zu lang", "Field is too long"));
         }
         *p += 1;
     }
     if *p >= buf.len() {
-        bail!("unerwartetes Dateiende");
+        bail!(tr!("Unerwartetes Dateiende", "Unexpected end of file"));
     }
     let s = std::str::from_utf8(&buf[start..*p])?.trim();
     *p += 1; // Komma
@@ -151,6 +175,15 @@ fn show(name: &[u8; 2]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_key_headers_are_skipped_with_warnings_before_next_key() {
+        let (keys, warnings) = tokenize(b"|CF,2,1,1;|?Z,1,5,wrong;|CN,error,5,wrong;|CK,1,3,1,1;").unwrap();
+        let names = keys.iter().map(RawKey::name_str).collect::<Vec<_>>();
+        assert_eq!(names, ["CF", "CK"]);
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings.iter().all(|message| message.contains("Key-Kopf") || message.contains("key header")));
+    }
 
     #[test]
     fn length_excludes_semicolon_and_binary_is_skipped() {

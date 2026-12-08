@@ -7,7 +7,9 @@ use scientific_suite::{
     analysis::acquisition::{self, AcquisitionReview},
     data::Channel,
     io::{export, imc, imc3},
+    locale::Language,
     report::fmt_num,
+    tr,
 };
 use serde::Serialize;
 
@@ -19,6 +21,13 @@ imc-info FILE --preview [--json]
   --quality   Include recorded triggers, missing values and segment boundaries
   --json      Output a versioned report (also on import failure)
   --strict    Exit with failure if the import reports warnings";
+
+fn exit_codes() -> &'static str {
+    tr!(
+        "Exitcodes: 0 erfolgreich, 1 Import-/Ausgabefehler, 2 Aufruffehler, 3 Importwarnung mit --strict.",
+        "Exit codes: 0 succeeded, 1 import/output error, 2 invalid invocation, 3 import warning with --strict."
+    )
+}
 
 #[derive(Default)]
 struct Options {
@@ -250,7 +259,7 @@ impl Inspection {
     fn exit_code(&self, strict: bool) -> ExitCode {
         match self.status {
             Status::Error => ExitCode::FAILURE,
-            Status::Warning if strict => ExitCode::from(2),
+            Status::Warning if strict => ExitCode::from(3),
             _ => ExitCode::SUCCESS,
         }
     }
@@ -373,9 +382,10 @@ fn preview(path: &std::path::Path, json: bool) -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    Language::from_env().set();
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| matches!(arg.as_str(), "-h" | "--help")) {
-        println!("{USAGE}");
+        println!("{USAGE}\n\n{}", exit_codes());
         return ExitCode::SUCCESS;
     }
     let (path, options) = match parse_args(args) {

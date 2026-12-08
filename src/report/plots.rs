@@ -74,7 +74,7 @@ impl plotters::coord::ranged1d::ValueFormatter<f64> for Axis {
 }
 
 fn e<E: std::fmt::Debug>(err: E) -> anyhow::Error {
-    anyhow!("Diagramm konnte nicht gezeichnet werden: {err:?}")
+    anyhow!(tr_fmt!("Diagramm konnte nicht gezeichnet werden: {err:?}", "Could not draw the plot: {err:?}"))
 }
 
 /// Rendert ein Diagramm als PNG-Datei im Speicher.
@@ -651,7 +651,7 @@ fn draw_matrix(root: &Area, title: &str, labels: &[String], values: &[Vec<f64>])
                 let tc = if v.abs() > 0.6 { WHITE } else { BLACK };
                 chart
                     .draw_series(std::iter::once(Text::new(
-                        format!("{:.2}", v).replace('.', ","),
+                        fmt_num(v),
                         (j as f64, yy),
                         (FONT, font_size).into_font().color(&tc).pos(Pos::new(HPos::Center, VPos::Center)),
                     )))
@@ -659,7 +659,7 @@ fn draw_matrix(root: &Area, title: &str, labels: &[String], values: &[Vec<f64>])
             }
         }
     }
-    colorbar(&bar, -1.0, 1.0, "Korrelation", &DIVERGING)
+    colorbar(&bar, -1.0, 1.0, tr!("Korrelation", "Correlation"), &DIVERGING)
 }
 
 #[cfg(test)]

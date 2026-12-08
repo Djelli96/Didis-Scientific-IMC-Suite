@@ -1,7 +1,7 @@
 //! Deskriptive Statistik je Kanal (Konfidenzintervall über Student-t).
 
 use crate::dsp::special::{percentile_sorted, sorted_copy, t_ppf};
-use crate::report::{AnalysisOutput, BoxStats, PlotSpec, Series, SeriesStyle, Table, Value};
+use crate::report::{AnalysisOutput, BoxStats, PlotSpec, Series, SeriesStyle, Table, Value, fmt_num};
 
 use super::Signal;
 
@@ -24,6 +24,7 @@ pub struct Stats {
     pub cv: f64,
     pub ci_lower: f64,
     pub ci_upper: f64,
+    pub confidence: f64,
     pub q01: f64,
     pub q05: f64,
     pub q25: f64,
@@ -38,6 +39,7 @@ pub fn describe(x: &[f64], confidence: f64) -> Stats {
     if n == 0 {
         return Stats {
             mean: f64::NAN,
+            confidence,
             ..Default::default()
         };
     }
@@ -76,6 +78,7 @@ pub fn describe(x: &[f64], confidence: f64) -> Stats {
         cv: if mean.abs() > 0.01 * std && mean != 0.0 { std / mean } else { f64::NAN },
         ci_lower: mean - margin,
         ci_upper: mean + margin,
+        confidence,
         q01: q(1.0),
         q05: q(5.0),
         q25: q(25.0),
@@ -86,9 +89,12 @@ pub fn describe(x: &[f64], confidence: f64) -> Stats {
 }
 
 impl Stats {
-    pub fn rows(&self) -> Vec<(&'static str, f64, bool)> {
+    pub fn rows(&self) -> Vec<(String, f64, bool)> {
         // (Name, Wert, hat Einheit des Signals)
-        vec![
+        let percent = fmt_num(self.confidence * 100.0);
+        let lower = tr_fmt!("KI {percent} % unten", "{percent}% CI lower bound");
+        let upper = tr_fmt!("KI {percent} % oben", "{percent}% CI upper bound");
+        [
             (tr!("Anzahl Werte", "Sample count"), self.n as f64, false),
             (tr!("Mittelwert", "Mean"), self.mean, true),
             ("Median", self.median, true),
@@ -104,18 +110,25 @@ impl Stats {
             ("MAD", self.mad, true),
             ("IQR", self.iqr, true),
             (tr!("Variationskoeffizient", "Coefficient of variation"), self.cv, false),
-            (tr!("KI 95 % unten", "95% CI lower bound"), self.ci_lower, true),
-            (tr!("KI 95 % oben", "95% CI upper bound"), self.ci_upper, true),
+            (lower.as_str(), self.ci_lower, true),
+            (upper.as_str(), self.ci_upper, true),
             (tr!("Quantil 1 %", "1st percentile"), self.q01, true),
             (tr!("Quantil 5 %", "5th percentile"), self.q05, true),
             (tr!("Quantil 95 %", "95th percentile"), self.q95, true),
             (tr!("Quantil 99 %", "99th percentile"), self.q99, true),
         ]
+        .into_iter()
+        .map(|(label, value, has_unit)| (label.into(), value, has_unit))
+        .collect()
     }
 
     pub fn box_stats(&self, sorted: &[f64]) -> BoxStats {
         if self.n == 0 {
-            return BoxStats { min: f64::NAN, max: f64::NAN, ..BoxStats::default() };
+            return BoxStats {
+                min: f64::NAN,
+                max: f64::NAN,
+                ..BoxStats::default()
+            };
         }
         let lo_lim = self.q25 - 1.5 * self.iqr;
         let hi_lim = self.q75 + 1.5 * self.iqr;
@@ -154,11 +167,12 @@ pub fn statistics_table(signals: &[Signal]) -> AnalysisOutput {
         headers,
         ..Default::default()
     };
-    if let Some(first) = stats.first() {
-        for (ri, (name, _, _)) in first.rows().iter().enumerate() {
-            let mut row = vec![Value::Text(name.to_string())];
-            for st in &stats {
-                let v = st.rows()[ri].1;
+    let metric_rows: Vec<_> = stats.iter().map(Stats::rows).collect();
+    if let Some(first) = metric_rows.first() {
+        for (ri, (name, _, _)) in first.iter().enumerate() {
+            let mut row = vec![Value::Text(name.clone())];
+            for metrics in &metric_rows {
+                let v = metrics[ri].1;
                 row.push(if ri == 0 { Value::Int(v as i64) } else { Value::Num(v) });
             }
             t.rows.push(row);
@@ -235,6 +249,13 @@ pub fn distribution(sig: &Signal, bins: usize) -> AnalysisOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confidence_interval_labels_use_configured_percent() {
+        let rows = describe(&[1.0, 3.0, 5.0], 0.9).rows();
+        assert!(rows.iter().any(|row| row.0 == tr!("KI 90 % unten", "90% CI lower bound")));
+        assert!(rows.iter().any(|row| row.0 == tr!("KI 90 % oben", "90% CI upper bound")));
+    }
 
     #[test]
     fn basic_stats() {

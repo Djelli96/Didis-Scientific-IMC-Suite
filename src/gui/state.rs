@@ -22,6 +22,16 @@ pub struct LoadedData {
     pub table_cfg: TableConfig,
 }
 
+impl LoadedData {
+    pub fn extend_channels(&mut self, channels: Vec<crate::data::Channel>) {
+        // The dataset Arc is the view's structural version. Appending does
+        // not replace the source-data revision used by already running jobs.
+        if !channels.is_empty() {
+            Arc::make_mut(&mut self.ds).channels.extend(channels);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Data,
@@ -100,6 +110,7 @@ pub struct Params {
     pub contamination: f64,
     pub type_b: Vec<uncertainty::TypeB>,
     pub coverage_k: f64,
+    pub coverage_k_automatic: bool,
     // Korrelation
     pub corr_method: correlation::Method,
     // Schwingung
@@ -177,6 +188,7 @@ impl Default for Params {
                 distribution: uncertainty::Distribution::Normal,
             }],
             coverage_k: 2.0,
+            coverage_k_automatic: true,
             corr_method: correlation::Method::Pearson,
             machine_class: norms::MachineClass::Iso10816_3Group2Rigid,
             f_low: 10.0,
@@ -567,6 +579,18 @@ mod tests {
         state.fs_override_on = true;
         state.select_file(1);
         assert_eq!(state.fs_override(), None);
+    }
+
+    #[test]
+    fn appending_multiple_channels_changes_the_view_but_not_the_running_job_revision() {
+        let mut file = file_with_channel("A");
+        let original_dataset = file.ds.clone();
+        let job_revision = file.revision.clone();
+        file.extend_channels(vec![file_with_channel("B").ds.channels[0].clone()]);
+        assert!(Arc::ptr_eq(&file.revision, &job_revision));
+        assert!(!Arc::ptr_eq(&file.ds, &original_dataset));
+        assert_eq!(original_dataset.channel_names(), vec!["A"]);
+        assert_eq!(file.ds.channel_names(), vec!["A", "B"]);
     }
 
     #[test]

@@ -153,7 +153,7 @@ fn prepare(app: &mut App, step: usize) -> Result<()> {
             let acc = sig(app, "Beschleunigung Lager")?;
             let r = vec![
                 timefreq::spectrogram(&acc, 1024, 50.0),
-                frequency::fft_analysis(&acc, crate::dsp::window::Window::Hann, 5),
+                frequency::fft_analysis(&acc, crate::dsp::window::Window::Hann, 5)?,
             ];
             show(app, Tab::Frequency, r);
         }

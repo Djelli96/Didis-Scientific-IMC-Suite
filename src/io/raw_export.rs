@@ -237,17 +237,30 @@ fn sample_storage(channel: &Channel) -> Result<Storage> {
     let Some(exact) = &channel.metadata.exact_integers else {
         return Ok(Storage::physical(&channel.values));
     };
-    let property = |name: &str, fallback: f64| -> Result<f64> {
+    let property = |name: &str, raw_name: &str, fallback: f64| -> Result<f64> {
         channel
             .metadata
             .properties
             .get(name)
-            .map(|s| s.parse().with_context(|| format!("Channel '{}': invalid {name}", channel.name)))
+            .or_else(|| channel.metadata.properties.get(raw_name))
+            .map(|s| {
+                s.parse().with_context(|| {
+                    tr_fmt!(
+                        "Kanal '{}': ungültiger Skalierungswert {name}",
+                        "Channel '{}': invalid calibration value {name}",
+                        channel.name
+                    )
+                })
+            })
             .unwrap_or(Ok(fallback))
     };
-    let transform = channel.metadata.properties.get("transform").is_some_and(|s| matches!(s.as_str(), "true" | "1"));
-    let factor = if transform { property("factor", 1.0)? } else { 1.0 };
-    let offset = if transform { property("offset", 0.0)? } else { 0.0 };
+    let properties = &channel.metadata.properties;
+    let explicit_transform = properties.get("transform").map(|value| matches!(value.as_str(), "true" | "1"));
+    // IMC3 records its calibration separately and always applies it.
+    let use_scale = explicit_transform.unwrap_or_else(|| properties.contains_key("raw_scale") || properties.contains_key("raw_offset"));
+    let factor = if use_scale { property("factor", "raw_scale", 1.0)? } else { 1.0 };
+    let offset = if use_scale { property("offset", "raw_offset", 0.0)? } else { 0.0 };
+    let transform = explicit_transform.unwrap_or(factor != 1.0 || offset != 0.0);
     ensure!(
         factor.is_finite() && offset.is_finite(),
         "Channel '{}': invalid integer calibration",
@@ -335,13 +348,13 @@ fn component(output: &mut Vec<u8>, payload: &mut Vec<u8>, buffer_ref: &mut i64, 
         let len = segment.len.checked_mul(8).context("FAMOS buffer size overflow")?;
         ensure!(len <= 2_000_000_000, "FAMOS segment exceeds 2 GB; split it into smaller acquisition segments");
         buffer_info.push_str(&format!(
-            "{reference},1,{},{len},0,{len},1,{:.17e},{:.17e},,",
+            "{reference},1,{},{len},0,{len},0,{:.17e},{:.17e},,1,",
             offset + segment.start * 8,
             segment.x0,
             segment.add_time
         ));
     }
-    // Each buffer has an empty final user-data field. The last separator is the key end.
+    // Each buffer has empty UserInfo followed by the new-event flag.
     buffer_info.pop();
     key(output, "Cb", 1, buffer_info.as_bytes());
     key(
@@ -365,4 +378,57 @@ fn key(output: &mut Vec<u8>, name: &str, version: u32, content: &[u8]) {
     output.extend_from_slice(format!("|{name},{version},{},", content.len()).as_bytes());
     output.extend_from_slice(content);
     output.extend_from_slice(b";\r\n");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::io::imc::{
+        self,
+        writer::{ImcBuilder, TestChannel, TestData},
+    };
+
+    #[test]
+    fn raw_writer_sets_reserved_buffer_field_zero_and_writes_event_after_userinfo() {
+        let seed = ImcBuilder::new()
+            .channel(TestChannel {
+                data: TestData::I16(vec![1, 2]),
+                ..Default::default()
+            })
+            .build();
+        let (dataset, _) = imc::read_bytes(&seed).unwrap();
+        let bytes = encode_dataset(&dataset).unwrap();
+        let (keys, _) = imc::keys::tokenize(&bytes).unwrap();
+        let fields = keys
+            .iter()
+            .find(|key| key.name == *b"Cb")
+            .unwrap()
+            .content
+            .split(|&byte| byte == b',')
+            .collect::<Vec<_>>();
+        assert_eq!(fields[8], b"0");
+        assert_eq!(fields[11], b"");
+        assert_eq!(fields[12], b"1");
+        assert!(imc::parse::parse_structure(&bytes).unwrap().buffers[0].new_event);
+    }
+
+    #[test]
+    fn raw_writer_uses_imc3_raw_scale_and_offset_for_exact_counts() {
+        let seed = ImcBuilder::new()
+            .channel(TestChannel {
+                data: TestData::I16(vec![1, 2]),
+                ..Default::default()
+            })
+            .build();
+        let (mut dataset, _) = imc::read_bytes(&seed).unwrap();
+        let channel = &mut dataset.channels[0];
+        channel.values = vec![3.0, 5.0];
+        channel.metadata.exact_integers = Some(ExactIntegers::Signed(vec![1, 2]));
+        channel.metadata.properties.clear();
+        channel.metadata.properties.insert("raw_scale".into(), "2".into());
+        channel.metadata.properties.insert("raw_offset".into(), "1".into());
+        let (decoded, _) = imc::read_bytes(&encode_dataset(&dataset).unwrap()).unwrap();
+        assert_eq!(decoded.channels[0].values, [3.0, 5.0]);
+        assert_eq!(decoded.channels[0].metadata.exact_integers, Some(ExactIntegers::Signed(vec![1, 2])));
+    }
 }

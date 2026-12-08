@@ -1,4 +1,4 @@
-//! Signalqualität (SNR, THD, Drift, Offset, Rauschboden) und automatische Bewertung.
+//! Signalqualität (SINAD, THD, Drift, Offset, Rauschboden) und automatische Bewertung.
 
 use crate::dsp::{self, special, window::Window};
 use crate::report::{AnalysisOutput, Table, Value, fmt_num};
@@ -50,7 +50,21 @@ pub fn assess(sig: &Signal) -> Quality {
     let thr = special::percentile_sorted(&sorted_amp, 25.0);
     let low: Vec<f64> = sp.amp.iter().copied().filter(|a| *a <= thr).collect();
     let (lo, hi) = dsp::min_max(x);
-    let at_limits = x.iter().filter(|v| **v == lo || **v == hi).count();
+    let mut levels = Vec::with_capacity(9);
+    for &value in x.iter().filter(|v| v.is_finite()) {
+        if !levels.contains(&value) {
+            levels.push(value);
+            if levels.len() > 8 {
+                break;
+            }
+        }
+    }
+    let clipping_percent = if levels.len() > 8 {
+        let at_limits = x.iter().filter(|v| **v == lo || **v == hi).count();
+        100.0 * at_limits as f64 / x.len() as f64
+    } else {
+        f64::NAN
+    };
     Quality {
         snr_db,
         thd_percent: thd,
@@ -60,7 +74,7 @@ pub fn assess(sig: &Signal) -> Quality {
         baseline: special::percentile_sorted(&special::sorted_copy(x), 10.0),
         noise_floor: dsp::mean(&low),
         outliers: anomaly::zscore(x, 3.0).len(),
-        clipping_percent: 100.0 * at_limits as f64 / x.len() as f64,
+        clipping_percent,
     }
 }
 
@@ -162,7 +176,11 @@ pub fn quality_analysis(sig: &Signal) -> AnalysisOutput {
     out.tables.push(Table::key_values(
         tr!("Signalqualität", "Signal quality"),
         vec![
-            (tr!("Signal-Rausch-Abstand (SNR)", "Signal-to-noise ratio (SNR)"), q.snr_db.into(), "dB"),
+            (
+                tr!("Signal zu Rauschen und Verzerrung (SINAD)", "Signal to noise and distortion (SINAD)"),
+                q.snr_db.into(),
+                "dB",
+            ),
             (tr!("Klirrfaktor (THD)", "Total harmonic distortion (THD)"), q.thd_percent.into(), "%"),
             (tr!("Drift über Messdauer", "Drift over measurement duration"), q.drift_total.into(), u),
             (tr!("Driftrate", "Drift rate"), Value::Num(q.drift_per_s), &format!("{u}/s")),
@@ -215,5 +233,21 @@ mod tests {
             assert_eq!(assessment.score, 0.0);
             assert!(!assessment.notes.is_empty());
         }
+    }
+
+    #[test]
+    fn quality_gates_clipping_by_levels_and_reports_sinad() {
+        let mut sig = Signal {
+            name: "Quantized".into(),
+            unit: "V".into(),
+            values: (0..256).map(|i| f64::from(i % 2)).collect(),
+            fs: 256.0,
+            t0: 0.0,
+            processing: None,
+        };
+        assert!(assess(&sig).clipping_percent.is_nan());
+        sig.values = (0..256).map(|i| f64::from(i % 9)).collect();
+        assert!(assess(&sig).clipping_percent > 0.0);
+        assert!(quality_analysis(&sig).tables[0].rows[0][0].display().contains("SINAD"));
     }
 }

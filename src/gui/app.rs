@@ -362,6 +362,9 @@ impl App {
             let uses_default_channel_name = self.state.p.calc_name == tr!("Rechenkanal", "Calculated channel");
             let default_calibration_name = tr!("Kalibrierung Sensor", "Sensor calibration");
             selected.set();
+            if let Some(date) = reformat_report_date(&self.state.meta.date, current, selected) {
+                self.state.meta.date = date;
+            }
             if uses_default_title {
                 self.state.meta.title = tr!("Messbericht", "Measurement report").into();
             }
@@ -556,6 +559,16 @@ fn is_current_analysis(latest: Option<u64>, current_revision: Option<&Arc<()>>, 
     latest == Some(id) && current_revision.is_some_and(|current| Arc::ptr_eq(current, revision))
 }
 
+fn reformat_report_date(date: &str, from: Language, to: Language) -> Option<String> {
+    let format = |language| match language {
+        Language::German => "%d.%m.%Y",
+        Language::English => "%Y-%m-%d",
+    };
+    chrono::NaiveDate::parse_from_str(date, format(from))
+        .ok()
+        .map(|value| value.format(format(to)).to_string())
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.ctx = ui.ctx().clone();
@@ -626,7 +639,7 @@ impl eframe::App for App {
                             });
                         }
                     }
-                    if ui.button("Powercurve / XY").clicked() {
+                    if ui.button(tr!("Kennlinie / XY", "Power curve / XY")).clicked() {
                         self.state.tab = Tab::Electrical;
                     }
                 }
@@ -681,5 +694,18 @@ mod tests {
         assert!(!is_current_analysis(Some(8), Some(&active), 7, &active));
         assert!(!is_current_analysis(Some(8), Some(&active), 8, &other));
         assert!(!is_current_analysis(Some(8), None, 8, &active));
+    }
+
+    #[test]
+    fn changing_language_formats_report_dates_without_replacing_custom_text() {
+        assert_eq!(
+            reformat_report_date("08.12.2026", Language::German, Language::English).as_deref(),
+            Some("2026-12-08")
+        );
+        assert_eq!(
+            reformat_report_date("2026-12-08", Language::English, Language::German).as_deref(),
+            Some("08.12.2026")
+        );
+        assert_eq!(reformat_report_date("Calibration week", Language::English, Language::German), None);
     }
 }

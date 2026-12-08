@@ -75,7 +75,13 @@ impl ImportDialog {
                     }
                 });
                 ui.separator();
-                ui.checkbox(&mut self.use_time_window, tr!("Zeitfenster in Sekunden", "Time window in seconds"));
+                ui.checkbox(
+                    &mut self.use_time_window,
+                    tr!(
+                        "Zeitfenster in Sekunden (relativ je Kanal)",
+                        "Time window in seconds (relative to each channel)"
+                    ),
+                );
                 if self.use_time_window {
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut self.start).prefix(tr!("Von: ", "From: ")).speed(0.001).suffix(" s"));

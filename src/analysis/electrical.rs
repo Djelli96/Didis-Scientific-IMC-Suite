@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use num_complex::Complex64 as C;
 
 use crate::dsp::{self, fft::rfft, integrate};
-use crate::report::{AnalysisOutput, DataBlock, PlotSpec, Series, SeriesStyle, Table, Value, fmt_num};
+use crate::report::{AnalysisOutput, DataBlock, PlotSpec, Series, SeriesStyle, Table, fmt_num};
 
 use super::quantity::{Quantity, classify};
 use super::{Signal, events, frequency, time_series_plot};
@@ -258,6 +258,10 @@ pub fn power_values(u: &[f64], i: &[f64], fs: f64) -> Result<PowerResult> {
     let q1 = s1 * phi.sin();
     let d = (s * s - p * p - q1 * q1).max(0.0).sqrt();
     let pt: Vec<f64> = u.iter().zip(i).map(|(a, b)| a * b).collect();
+    ensure!(
+        pt.iter().all(|value| value.is_finite()),
+        tr!("Momentanleistung ist nicht endlich", "Instantaneous power is not finite")
+    );
     let e = integrate::cumtrapz(&pt, 1.0 / fs).last().copied().unwrap_or(0.0) / 3600.0;
     Ok(PowerResult {
         f0: hu.f0,
@@ -454,10 +458,13 @@ pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
         .fold((0usize, 0.0f64), |a, (i, v)| if v.abs() > a.1 { (i, v.abs()) } else { a });
     let ipk = x[ipk_idx];
     let t_pk = sig.t0 + ipk_idx as f64 / sig.fs;
-    let settle = blocks
+    let first_post_peak_window = ipk_idx.div_ceil(win);
+    let settle_window = blocks
         .iter()
         .rposition(|(_, r)| (r - i_ss).abs() > 0.1 * i_ss)
-        .map(|k| blocks.get(k + 1).map(|b| b.0).unwrap_or(f64::NAN));
+        .map_or(first_post_peak_window, |k| (k + 1).max(first_post_peak_window));
+    // Confirm with a complete window and use its start, not its plot midpoint.
+    let settle = (settle_window < blocks.len()).then(|| (settle_window * win - ipk_idx) as f64 / sig.fs);
     let u = sig.unit.as_str();
     let mut out = AnalysisOutput::new(
         tr!("Elektrische Größen", "Electrical measurements"),
@@ -486,10 +493,7 @@ pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
             ),
             (
                 tr!("Abklingzeit bis ±10 % des Endwerts", "Settling time within ±10% of final value"),
-                match settle {
-                    Some(t) => (t - sig.t0).into(),
-                    None => Value::Num(0.0),
-                },
+                settle.unwrap_or(f64::NAN).into(),
                 "s",
             ),
         ],
@@ -542,6 +546,7 @@ pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report::Value;
     use std::f64::consts::PI;
 
     #[test]
@@ -578,6 +583,24 @@ mod tests {
         let result = inrush(&sig, None).unwrap();
         assert_eq!(result.tables[0].rows[3][1], Value::Num(5.0));
         assert_eq!(result.tables[0].rows[4][1], Value::Num(0.020));
+    }
+
+    #[test]
+    fn inrush_settling_uses_peak_and_not_window_midpoint_as_origins() {
+        let mut sig = Signal {
+            name: "Delayed peak".into(),
+            unit: "A".into(),
+            values: vec![2.0; 120],
+            fs: 1000.0,
+            t0: 90.0,
+            processing: None,
+        };
+        sig.values[45..55].fill(10.0);
+        let result = inrush(&sig, None).unwrap();
+        let Value::Num(settling) = result.tables[0].rows[6][1] else {
+            panic!("expected numeric settling time")
+        };
+        assert!((settling - 0.015).abs() < 1e-12);
     }
 
     #[test]

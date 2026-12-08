@@ -15,8 +15,11 @@ pub struct CurveBin {
 
 /// Aggregate all points. Plot thinning never affects the bin statistics.
 pub fn bins(x: &[f64], y: &[f64], count: usize) -> Result<Vec<CurveBin>> {
-    ensure!((2..=1000).contains(&count), "Bin count must be between 2 and 1000");
-    ensure!(x.len() == y.len(), "X/Y lengths differ");
+    ensure!(
+        (2..=1000).contains(&count),
+        tr!("Die Klassenanzahl muss zwischen 2 und 1000 liegen", "Bin count must be between 2 and 1000")
+    );
+    ensure!(x.len() == y.len(), tr!("X- und Y-Werte sind unterschiedlich lang", "X/Y lengths differ"));
     let (xmin, xmax) = x
         .iter()
         .zip(y)
@@ -85,7 +88,7 @@ pub fn analysis(x: &Channel, y: &Channel, count: usize) -> Result<AnalysisOutput
     let b = bins(&xs, &ys, count)?;
     let mut out = AnalysisOutput::new(
         tr!("Kennlinien", "Characteristic curves"),
-        "Powercurve / XY",
+        tr!("Leistungskennlinie / XY", "Power curve / XY"),
         format!("{} → {}", x.label(), y.label()),
     );
     let mut table = Table::new(
@@ -173,6 +176,15 @@ pub fn analysis(x: &Channel, y: &Channel, count: usize) -> Result<AnalysisOutput
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn characteristic_bin_validation_is_localized() {
+        let error = bins(&[0.0], &[1.0], 1).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            tr!("Die Klassenanzahl muss zwischen 2 und 1000 liegen", "Bin count must be between 2 and 1000")
+        );
+    }
     #[test]
     fn binned_power_curve_uses_all_samples_and_includes_right_edge() {
         let b = bins(&[0.0, 0.1, 1.0, 1.1, 2.0], &[0.0, 2.0, 10.0, 14.0, 20.0], 2).unwrap();

@@ -294,10 +294,26 @@ pub fn iso_2631(sig: &Signal, weighting: Weighting, exposure_hours: f64) -> Resu
     }
     let a: Vec<f64> = sig.values.iter().map(|v| v * factor).collect();
     let n = a.len();
-    let spec = rfft(&dsp::detrend_constant(&a));
-    let freq = rfftfreq(n, sig.fs);
+    ensure!(
+        n > 0 && sig.fs.is_finite() && sig.fs > 0.0,
+        tr!(
+            "ISO 2631 benötigt Messwerte mit gültiger Abtastrate",
+            "ISO 2631 requires samples with a valid sample rate"
+        )
+    );
+    let padded_len = n
+        .checked_mul(2)
+        .and_then(usize::checked_next_power_of_two)
+        .ok_or_else(|| anyhow::anyhow!(tr!("Signal ist zu lang für die Bewertungsfilterung", "Signal is too long for weighting")))?;
+    let mut padded = dsp::detrend_constant(&a);
+    // Pad the recorded, mean-corrected section so the FFT filter does not
+    // immediately wrap the end of the record back to its beginning.
+    padded.resize(padded_len, 0.0);
+    let spec = rfft(&padded);
+    let freq = rfftfreq(padded_len, sig.fs);
     let weighted: Vec<C> = spec.iter().zip(&freq).map(|(v, f)| v * weighting.response(*f)).collect();
-    let aw = irfft(&weighted, n);
+    let mut aw = irfft(&weighted, padded_len);
+    aw.truncate(n);
     let rms = dsp::rms(&aw);
     let dt = 1.0 / sig.fs;
     let vdv = (aw.iter().map(|v| v.powi(4)).sum::<f64>() * dt).powf(0.25);
@@ -336,6 +352,15 @@ pub fn iso_2631(sig: &Signal, weighting: Weighting, exposure_hours: f64) -> Resu
         tr!("Ganzkörperschwingungen nach ISO 2631-1", "Whole-body vibration according to ISO 2631-1"),
         sig.label(),
     );
+    if sig.fs < 160.0 {
+        out.summary.push(
+            tr!(
+                "Abtastrate unter 160 Hz: a_w, VDV und MTVV können unterschätzt werden.",
+                "Sampling rate below 160 Hz: a_w, VDV and MTVV may be underestimated."
+            )
+            .into(),
+        );
+    }
     let mut metrics = vec![
         (tr!("Bewertungsfilter", "Weighting filter"), Value::Text(weighting.name().into()), ""),
         (
@@ -457,7 +482,7 @@ mod tests {
         let fs = 256.0;
         let frequency = 1.0;
         let amplitude = 2.0_f64.sqrt() / Weighting::Wd.response(frequency).norm();
-        let sig = Signal {
+        let mut sig = Signal {
             name: "Acceleration".into(),
             unit: "m/s²".into(),
             values: (0..256).map(|i| amplitude * (2.0 * PI * frequency * i as f64 / fs).sin()).collect(),
@@ -465,6 +490,11 @@ mod tests {
             t0: 0.0,
             processing: None,
         };
+        let initial = iso_2631(&sig, Weighting::Wd, 8.0).unwrap();
+        let Value::Num(rms) = initial.tables[0].rows[1][1] else {
+            panic!("expected numeric RMS")
+        };
+        sig.values.iter_mut().for_each(|value| *value /= rms);
         let horizontal = iso_2631(&sig, Weighting::Wd, 8.0).unwrap();
         let row = horizontal.tables[0]
             .rows
@@ -486,6 +516,32 @@ mod tests {
                 .iter()
                 .all(|row| !row[0].display().contains("A(8)") && !row[0].display().contains("2002/44"))
         );
+    }
+
+    #[test]
+    fn iso2631_zero_pads_weighting_and_warns_below_160_hz() {
+        let sig = Signal {
+            name: "Shaker".into(),
+            unit: "m/s²".into(),
+            values: (0..37).map(|i| (i as f64 * 0.17).cos()).collect(),
+            fs: 150.0,
+            t0: 0.0,
+            processing: None,
+        };
+        let report = iso_2631(&sig, Weighting::Wk, 8.0).unwrap();
+        assert!(report.summary.iter().any(|message| message.contains("160 Hz") && message.contains("MTVV")));
+        let mut padded = dsp::detrend_constant(&sig.values);
+        padded.resize(128, 0.0); // next power of two greater than 2 × 37
+        let weighted: Vec<_> = rfft(&padded)
+            .into_iter()
+            .zip(rfftfreq(128, sig.fs))
+            .map(|(value, frequency)| value * Weighting::Wk.response(frequency))
+            .collect();
+        let expected = irfft(&weighted, 128);
+        let PlotSpec::Xy { series, .. } = &report.plots[1] else {
+            panic!("expected weighted acceleration plot")
+        };
+        assert_eq!(series[0].y, expected[..37]);
     }
 
     #[test]

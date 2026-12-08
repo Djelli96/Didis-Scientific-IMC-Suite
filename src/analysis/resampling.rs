@@ -51,7 +51,10 @@ impl Grid {
 pub fn resample(source: &Channel, settings: Settings, reference: Option<&Channel>) -> Result<Resampled> {
     ensure!(
         settings.max_gap_s.is_none_or(|value| value.is_finite() && value > 0.0),
-        "The maximum gap must be finite and positive"
+        tr!(
+            "Der maximale Stützstellenabstand muss endlich und positiv sein",
+            "The maximum gap must be finite and positive"
+        )
     );
     let times = time_coordinates(source)?;
     let source_start = times[0];
@@ -61,32 +64,50 @@ pub fn resample(source: &Channel, settings: Settings, reference: Option<&Channel
         let reference_times = time_coordinates(reference)?;
         let step = match reference.x {
             XAxis::Uniform { dx, .. } => dx,
-            XAxis::Explicit(_) => uniform_step(&reference_times).context("The reference channel requires a uniform time grid")?,
+            XAxis::Explicit(_) => uniform_step(&reference_times).context(tr!(
+                "Der Referenzkanal braucht ein gleichmäßiges Zeitraster",
+                "The reference channel requires a uniform time grid"
+            ))?,
         };
         let clock_flags = (source.metadata.trigger_time.is_some(), reference.metadata.trigger_time.is_some());
-        ensure!(clock_flags.0 == clock_flags.1, "Cannot align one absolute clock with one unknown clock");
+        ensure!(
+            clock_flags.0 == clock_flags.1,
+            tr!(
+                "Ein absoluter und ein unbekannter Zeitbezug lassen sich nicht ausrichten",
+                "Cannot align one absolute clock with one unknown clock"
+            )
+        );
         let offset = trigger_time_offset(source, reference)?;
         let origin = reference_times[0] + offset;
         let end = reference_times[reference_times.len() - 1] + offset;
         (step, origin, source_start.max(origin), source_end.min(end), !clock_flags.0)
     } else {
-        ensure!(settings.rate_hz.is_finite() && settings.rate_hz > 0.0, "Enter a finite, positive target rate");
+        ensure!(
+            settings.rate_hz.is_finite() && settings.rate_hz > 0.0,
+            tr!("Die Zielrate muss endlich und positiv sein", "Enter a finite, positive target rate")
+        );
         (settings.rate_hz.recip(), source_start, source_start, source_end, false)
     };
     ensure!(
         step.is_finite() && step > 0.0 && step.recip().is_finite() && origin.is_finite(),
-        "Invalid target time grid"
+        tr!("Ungültiges Ziel-Zeitraster", "Invalid target time grid")
     );
     let first = ((lower - origin) / step - 1e-8).ceil();
     let last = ((upper - origin) / step + 1e-8).floor();
     let length = last - first + 1.0;
     ensure!(
         length.is_finite() && length >= 2.0,
-        "Fewer than two target samples in the overlapping time span"
+        tr!(
+            "Weniger als zwei Zielwerte im überlappenden Zeitbereich",
+            "Fewer than two target samples in the overlapping time span"
+        )
     );
     ensure!(
         length <= MAX_TARGET_SAMPLES as f64,
-        "Target grid exceeds {MAX_TARGET_SAMPLES} samples; choose a lower rate or smaller recording"
+        tr_fmt!(
+            "Das Zielraster überschreitet {MAX_TARGET_SAMPLES} Werte; niedrigere Rate oder kürzere Aufzeichnung wählen",
+            "Target grid exceeds {MAX_TARGET_SAMPLES} samples; choose a lower rate or smaller recording"
+        )
     );
     let grid = Grid {
         start: origin + first * step,
@@ -97,7 +118,10 @@ pub fn resample(source: &Channel, settings: Settings, reference: Option<&Channel
     let largest_time = grid.start.abs().max(last_time.abs());
     ensure!(
         last_time.is_finite() && grid.step >= largest_time.next_up() - largest_time && grid.time(1) > grid.start && last_time > grid.time(grid.length - 2),
-        "Target interval cannot be represented at this time origin"
+        tr!(
+            "Das Zielintervall ist bei diesem Zeitursprung nicht darstellbar",
+            "Target interval cannot be represented at this time origin"
+        )
     );
 
     let mut values = vec![f64::NAN; grid.length];
@@ -126,7 +150,10 @@ pub fn resample(source: &Channel, settings: Settings, reference: Option<&Channel
 
         let min_step = x.windows(2).map(|pair| pair[1] - pair[0]).reduce(f64::min);
         let y = if min_step.is_some_and(|min_step| step > min_step * (1.0 + STEP_TOLERANCE)) {
-            let input_step = uniform_step(x).context("Cannot downsample a nonuniform input block with a uniform anti-aliasing filter")?;
+            let input_step = uniform_step(x).context(tr!(
+                "Ein ungleichmäßiger Eingangsblock kann nicht mit einem äquidistanten Anti-Aliasing-Filter heruntergetaktet werden",
+                "Cannot downsample a nonuniform input block with a uniform anti-aliasing filter"
+            ))?;
             if y.len() <= FILTER_PADDING {
                 short_blocks += 1;
                 continue;
@@ -135,7 +162,10 @@ pub fn resample(source: &Channel, settings: Settings, reference: Option<&Channel
             let filtered = lowpass(y, input_step.recip(), fc, FILTER_ORDER)?;
             ensure!(
                 filtered.iter().all(|value| value.is_finite()),
-                "Anti-aliasing filter returned non-finite values"
+                tr!(
+                    "Das Anti-Aliasing-Filter lieferte nicht endliche Werte",
+                    "Anti-aliasing filter returned non-finite values"
+                )
             );
             cutoff = Some(fc);
             Cow::Owned(filtered)
@@ -167,7 +197,10 @@ pub fn resample(source: &Channel, settings: Settings, reference: Option<&Channel
     let valid_samples = values.iter().filter(|value| value.is_finite()).count();
     ensure!(
         valid_samples >= 2,
-        "Less than two valid output samples; verify the overlap and filter block lengths"
+        tr!(
+            "Weniger als zwei gültige Ausgabewerte; Überlappung und Länge der Filterblöcke prüfen",
+            "Less than two valid output samples; verify the overlap and filter block lengths"
+        )
     );
     let missing_samples = values.len() - valid_samples;
     let mut metadata = source.metadata.for_derived_channel(false);
@@ -208,14 +241,20 @@ pub fn resample(source: &Channel, settings: Settings, reference: Option<&Channel
 fn time_coordinates(channel: &Channel) -> Result<Vec<f64>> {
     ensure!(
         channel.x_is_time && channel.len() >= 2,
-        "Channel '{}': need at least two recorded time samples",
-        channel.name
+        tr_fmt!(
+            "Kanal '{}': mindestens zwei zeitbasierte Messwerte erforderlich",
+            "Channel '{}': need at least two recorded time samples",
+            channel.name
+        )
     );
     let time = channel.x_values();
     ensure!(
         time.len() == channel.len() && time.iter().all(|value| value.is_finite()) && time.windows(2).all(|pair| pair[0] < pair[1]),
-        "Channel '{}': need finite, strictly increasing time samples",
-        channel.name
+        tr_fmt!(
+            "Kanal '{}': endliche, streng aufsteigende Zeitwerte erforderlich",
+            "Channel '{}': need finite, strictly increasing time samples",
+            channel.name
+        )
     );
     Ok(time)
 }
@@ -236,8 +275,9 @@ fn uniform_step(x: &[f64]) -> Option<f64> {
 fn finite_blocks(source: &Channel, times: &[f64], max_gap_s: Option<f64>) -> Result<Vec<Range<usize>>> {
     let mut cuts = BTreeSet::new();
     for segment in &source.metadata.segments {
-        let end = segment.start.checked_add(segment.len).context("Invalid source segment range")?;
-        ensure!(segment.len > 0 && end <= source.len(), "Invalid source segment range");
+        let invalid_segment = tr!("Ungültiger Quellsegmentbereich", "Invalid source segment range");
+        let end = segment.start.checked_add(segment.len).context(invalid_segment)?;
+        ensure!(segment.len > 0 && end <= source.len(), invalid_segment);
         cuts.extend([segment.start, end]);
     }
     let mut starts_at = None;
@@ -270,6 +310,25 @@ fn finite_blocks(source: &Channel, times: &[f64], max_gap_s: Option<f64>) -> Res
 mod tests {
     use super::*;
     use std::f64::consts::TAU;
+
+    #[test]
+    fn resampling_rate_validation_is_localized() {
+        let channel = test_channel(XAxis::Uniform { dx: 1.0, x0: 0.0 }, vec![1.0, 2.0]);
+        let error = resample(
+            &channel,
+            Settings {
+                rate_hz: -1.0,
+                max_gap_s: None,
+            },
+            None,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(
+            error.to_string(),
+            tr!("Die Zielrate muss endlich und positiv sein", "Enter a finite, positive target rate")
+        );
+    }
 
     fn test_channel(x: XAxis, values: Vec<f64>) -> Channel {
         Channel {

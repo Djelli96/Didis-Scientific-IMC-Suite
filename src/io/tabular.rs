@@ -213,7 +213,10 @@ mod tests {
         let tab = grid_to_table(&g).unwrap();
         assert!(tab.columns[0][1].is_nan());
         let ds = tab.to_dataset(&crate::data::TableConfig::default()).unwrap();
-        assert_eq!(ds.channels[0].values, vec![1.0, 3.0, 5.0]);
+        let channel = &ds.channels[0];
+        assert_eq!(channel.x_values(), [0.0, 0.001, 0.002]);
+        assert_eq!((channel.values[0], channel.values[2]), (1.0, 5.0));
+        assert!(channel.values[1].is_nan());
     }
 
     #[test]
