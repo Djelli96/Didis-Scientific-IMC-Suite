@@ -235,6 +235,14 @@ pub fn write_metadata_json(ds: &Dataset, output: &mut impl Write) -> Result<()> 
     Ok(())
 }
 
+pub fn validate_delimiter(delimiter: char) -> Result<()> {
+    ensure!(
+        delimiter == '\t' || (!delimiter.is_control() && delimiter != '"'),
+        tr!("Ungültiges Trennzeichen", "Invalid delimiter")
+    );
+    Ok(())
+}
+
 pub fn write_delimited(ds: &Dataset, output: &mut impl Write, options: &ExportOptions) -> Result<()> {
     validate_dataset(ds)?;
     ensure!(
@@ -242,10 +250,7 @@ pub fn write_delimited(ds: &Dataset, output: &mut impl Write, options: &ExportOp
         "Absolute timestamps cannot be combined with resetting X to zero"
     );
     let delimiter = options.delimiter;
-    ensure!(
-        !matches!(delimiter, '\r' | '\n' | '"' | '\0') && !delimiter.is_control() || delimiter == '\t',
-        "Invalid delimiter"
-    );
+    validate_delimiter(delimiter)?;
     let mut triggers = Vec::new();
     let mut headers = Vec::new();
     for c in &ds.channels {

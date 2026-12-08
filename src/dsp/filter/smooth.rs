@@ -32,22 +32,50 @@ pub fn median(x: &[f64], kernel: usize) -> Result<Vec<f64>> {
         .collect())
 }
 
-/// Gleitender Mittelwert (zentriert, Ränder mit verkürztem Fenster).
+/// Gleitender Mittelwert über endliche Werte (zentriert, an den Rändern verkürzt).
 pub fn moving_average(x: &[f64], window: usize) -> Vec<f64> {
     let n = x.len();
-    if window <= 1 || n == 0 {
-        return x.to_vec();
-    }
+    let window = window.max(1);
     let half = window / 2;
-    let mut prefix = vec![0.0; n + 1];
-    for i in 0..n {
-        prefix[i + 1] = prefix[i] + x[i];
-    }
+    let mut sum = 0.0;
+    let mut compensation = 0.0;
+    let mut count = 0;
+    let (mut left, mut right) = (0, 0);
+    let add = |value: f64, sum: &mut f64, compensation: &mut f64| {
+        let corrected = value - *compensation;
+        let next = *sum + corrected;
+        *compensation = (next - *sum) - corrected;
+        *sum = next;
+    };
+    // Scale only if pathological magnitudes could overflow the running sum.
+    let capacity = window.min(n).max(1) as f64;
+    let scale = if x.iter().any(|value| value.is_finite() && value.abs() > f64::MAX / (2.0 * capacity)) {
+        capacity
+    } else {
+        1.0
+    };
     (0..n)
         .map(|i| {
-            let a = i.saturating_sub(half);
-            let b = (i + window - half).min(n);
-            (prefix[b] - prefix[a]) / (b - a) as f64
+            let start = i.saturating_sub(half);
+            let end = i.saturating_add(window - half).min(n);
+            for value in x[left..start].iter().copied().filter(|value| value.is_finite()) {
+                add(-value / scale, &mut sum, &mut compensation);
+                count -= 1;
+            }
+            if count == 0 {
+                sum = 0.0;
+                compensation = 0.0;
+            }
+            for value in x[right..end].iter().copied().filter(|value| value.is_finite()) {
+                add(value / scale, &mut sum, &mut compensation);
+                count += 1;
+            }
+            (left, right) = (start, end);
+            if count == 0 {
+                f64::NAN
+            } else {
+                (sum / count as f64 * scale).clamp(-f64::MAX, f64::MAX)
+            }
         })
         .collect()
 }
@@ -115,6 +143,21 @@ fn fit_weights(pos: &[f64], poly: usize, at: f64) -> Result<Vec<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_average_ignores_only_nonfinite_samples_in_each_window() {
+        assert_eq!(moving_average(&[1.0, 2.0, f64::NAN, 4.0, 5.0, 6.0], 3), [1.5, 1.5, 3.0, 4.5, 5.0, 5.5]);
+        let average = moving_average(&[f64::NAN, f64::INFINITY, f64::NAN, 4.0, 5.0], 3);
+        assert!(average[..2].iter().all(|value| value.is_nan()));
+        assert_eq!(&average[2..], &[4.0, 4.5, 4.5]);
+    }
+
+    #[test]
+    fn moving_average_keeps_small_variations_on_large_offset() {
+        let values: Vec<_> = (0..1_000_000).map(|i| 1e9 + (i % 2) as f64 * 0.25).collect();
+        let average = moving_average(&values, 4096);
+        assert!(average[2048..=997_952].iter().all(|value| (value - (1e9 + 0.125)).abs() <= 1e-6));
+    }
 
     #[test]
     fn savgol_preserves_polynomial() {

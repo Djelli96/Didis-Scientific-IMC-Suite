@@ -460,26 +460,55 @@ fn observe(channel: &Channel, settings: &ChannelProfile) -> Result<(Observation,
     Ok((observation, None))
 }
 
-fn validate_window(channel: &Channel, window: Option<[f64; 2]>) -> Result<f64> {
-    ensure!(channel.x_is_time && !channel.is_empty(), "Acceptance requires recorded values and a time axis");
+/// Checks that a structurally validated channel covers the requested interval
+/// without missing samples or acquisition gaps. Returns its minimum in that interval.
+pub fn validate_window(channel: &Channel, window: Option<[f64; 2]>) -> Result<f64> {
+    ensure!(
+        channel.x_is_time && !channel.is_empty(),
+        tr!(
+            "Die Prüfung benötigt Messwerte und eine Zeitachse",
+            "Acceptance requires recorded values and a time axis"
+        )
+    );
     if let XAxis::Explicit(times) = &channel.x {
-        ensure!(times.windows(2).all(|pair| pair[0] < pair[1]), "Time samples must be strictly increasing");
+        ensure!(
+            times.windows(2).all(|pair| pair[0] < pair[1]),
+            tr!("Zeitwerte müssen streng ansteigen", "Time samples must be strictly increasing")
+        );
     }
     let first = channel.x_at(0);
     let last = channel.x_at(channel.len() - 1);
-    ensure!(first.is_finite() && last.is_finite(), "Recorded time range is not finite");
+    ensure!(
+        first.is_finite() && last.is_finite(),
+        tr!("Der aufgezeichnete Zeitbereich ist nicht endlich", "Recorded time range is not finite")
+    );
     let [start, end] = window.unwrap_or([first, last]);
-    ensure!(start >= first && end <= last, "Recording does not cover the complete requested time window");
+    ensure!(
+        start >= first && end <= last,
+        tr!(
+            "Die Aufzeichnung deckt das angeforderte Zeitfenster nicht vollständig ab",
+            "Recording does not cover the complete requested time window"
+        )
+    );
     validate_segment_coverage(channel, start, end)?;
     let mut minimum = f64::INFINITY;
     for (index, &value) in channel.values.iter().enumerate() {
         let t = channel.x_at(index);
         if t >= start && t <= end {
-            ensure!(value.is_finite(), "Time window contains missing or non-finite samples");
+            ensure!(
+                value.is_finite(),
+                tr!(
+                    "Das Zeitfenster enthält fehlende oder nicht endliche Messwerte",
+                    "Time window contains missing or non-finite samples"
+                )
+            );
             minimum = minimum.min(value);
         }
     }
-    ensure!(minimum.is_finite(), "Time window contains no recorded samples");
+    ensure!(
+        minimum.is_finite(),
+        tr!("Das Zeitfenster enthält keine Messwerte", "Time window contains no recorded samples")
+    );
     Ok(minimum)
 }
 
@@ -509,7 +538,10 @@ fn validate_segment_coverage(channel: &Channel, start: f64, end: f64) -> Result<
                     let tolerance = step * 1e-6 + before.abs().max(after.abs()) * f64::EPSILON * 4.0;
                     after - before <= step + tolerance
                 }),
-            "Time window crosses an acquisition gap or an unverifiable segment boundary"
+            tr!(
+                "Das Zeitfenster überschreitet eine Aufnahmelücke oder eine nicht verifizierbare Segmentgrenze",
+                "Time window crosses an acquisition gap or an unverifiable segment boundary"
+            )
         );
     }
     Ok(())
@@ -641,16 +673,26 @@ mod tests {
     #[test]
     fn window_needs_recorded_coverage_finite_samples_and_increasing_time() {
         let mut recording = channel("Current", "mA", vec![0.0, f64::NAN, 1.0]);
-        assert!(validate_window(&recording, None).unwrap_err().to_string().contains("non-finite samples"));
+        assert!(
+            validate_window(&recording, None)
+                .unwrap_err()
+                .to_string()
+                .contains(tr!("nicht endliche Messwerte", "non-finite samples"))
+        );
         assert!(
             validate_window(&recording, Some([0.0, 0.75]))
                 .unwrap_err()
                 .to_string()
-                .contains("complete requested time window")
+                .contains(tr!("angeforderte Zeitfenster", "complete requested time window"))
         );
         assert_eq!(validate_window(&recording, Some([0.5, 0.5])).unwrap(), 1.0);
         recording.x = XAxis::Explicit(vec![0.0, 0.25, 0.25]);
-        assert!(validate_window(&recording, None).unwrap_err().to_string().contains("strictly increasing"));
+        assert!(
+            validate_window(&recording, None)
+                .unwrap_err()
+                .to_string()
+                .contains(tr!("streng ansteigen", "strictly increasing"))
+        );
     }
 
     #[test]
@@ -671,7 +713,12 @@ mod tests {
                 add_time: 0.0,
             },
         ];
-        assert!(validate_window(&recording, None).unwrap_err().to_string().contains("acquisition gap"));
+        assert!(
+            validate_window(&recording, None)
+                .unwrap_err()
+                .to_string()
+                .contains(tr!("Aufnahmelücke", "acquisition gap"))
+        );
         assert_eq!(validate_window(&recording, Some([0.0, 0.25])).unwrap(), 0.0);
         assert_eq!(validate_window(&recording, Some([2.0, 2.25])).unwrap(), 1.0);
 

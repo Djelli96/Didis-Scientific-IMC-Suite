@@ -293,7 +293,13 @@ pub fn iso_2631(sig: &Signal, weighting: Weighting, exposure_hours: f64) -> Resu
     }
     let mtvv = (mtvv / win as f64).max(0.0).sqrt();
     let crest = dsp::max_abs(&aw) / rms;
-    let a8 = rms * (exposure_hours / 8.0).sqrt();
+    // Richtlinie 2002/44/EG, Anhang B: horizontale Achsen x/y mit
+    // Faktor 1,4, vertikale Achse z mit Faktor 1,0.
+    let exposure_factor = match weighting {
+        Weighting::Wd => Some(1.4),
+        Weighting::Wk => Some(1.0),
+        Weighting::Wc => None,
+    };
     let comfort = if rms < 0.315 {
         tr!("nicht unangenehm", "not uncomfortable")
     } else if rms < 0.63 {
@@ -312,28 +318,18 @@ pub fn iso_2631(sig: &Signal, weighting: Weighting, exposure_hours: f64) -> Resu
         tr!("Ganzkörperschwingungen nach ISO 2631-1", "Whole-body vibration according to ISO 2631-1"),
         sig.label(),
     );
-    out.tables.push(Table::key_values(
-        tr!("Kennwerte", "Metrics"),
-        vec![
-            (tr!("Bewertungsfilter", "Weighting filter"), Value::Text(weighting.name().into()), ""),
-            (
-                tr!("Frequenzbewertete Beschleunigung a_w", "Frequency-weighted acceleration a_w"),
-                rms.into(),
-                "m/s²",
-            ),
-            (tr!("Scheitelfaktor", "Crest factor"), crest.into(), ""),
-            ("Vibration Dose Value VDV", vdv.into(), tr!("m/s^1,75", "m/s^1.75")),
-            ("MTVV (1 s)", mtvv.into(), "m/s²"),
-            (tr!("Komfort (Anhang C)", "Comfort (Annex C)"), comfort.into(), ""),
-            (tr!("Expositionsdauer je Tag", "Daily exposure duration"), exposure_hours.into(), "h"),
-            (tr!("Tages-Exposition A(8)", "Daily exposure A(8)"), a8.into(), "m/s²"),
-            (
-                tr!("Auslösewert / Grenzwert (2002/44/EG)", "Action value / limit value (2002/44/EC)"),
-                Value::Text(tr!("0,5 / 1,15", "0.5 / 1.15").into()),
-                "m/s²",
-            ),
-        ],
-    ));
+    let mut metrics = vec![
+        (tr!("Bewertungsfilter", "Weighting filter"), Value::Text(weighting.name().into()), ""),
+        (
+            tr!("Frequenzbewertete Beschleunigung a_w", "Frequency-weighted acceleration a_w"),
+            rms.into(),
+            "m/s²",
+        ),
+        (tr!("Scheitelfaktor", "Crest factor"), crest.into(), ""),
+        ("Vibration Dose Value VDV", vdv.into(), tr!("m/s^1,75", "m/s^1.75")),
+        ("MTVV (1 s)", mtvv.into(), "m/s²"),
+        (tr!("Komfort (Anhang C)", "Comfort (Annex C)"), comfort.into(), ""),
+    ];
     if crest > 9.0 {
         out.summary.push(tr_fmt!(
             "Scheitelfaktor {} > 9: Nach ISO 2631-1 ist zusätzlich der VDV maßgeblich.",
@@ -341,18 +337,39 @@ pub fn iso_2631(sig: &Signal, weighting: Weighting, exposure_hours: f64) -> Resu
             fmt_num(crest)
         ));
     }
-    out.summary.push(format!(
-        "a_w = {} m/s² ({comfort}); A(8) = {} m/s² – {}",
-        fmt_num(rms),
-        fmt_num(a8),
-        if a8 >= 1.15 {
-            tr!("Expositionsgrenzwert überschritten!", "Exposure limit exceeded!")
+    if let Some(k) = exposure_factor {
+        let a8 = k * rms * (exposure_hours / 8.0).sqrt();
+        metrics.extend([
+            (tr!("Achsfaktor k für A(8)", "Axis factor k for A(8)"), k.into(), ""),
+            (tr!("Expositionsdauer je Tag", "Daily exposure duration"), exposure_hours.into(), "h"),
+            (tr!("Tages-Exposition A(8)", "Daily exposure A(8)"), a8.into(), "m/s²"),
+            (
+                tr!("Auslösewert / Grenzwert (2002/44/EG)", "Action value / limit value (2002/44/EC)"),
+                Value::Text(tr!("0,5 / 1,15", "0.5 / 1.15").into()),
+                "m/s²",
+            ),
+        ]);
+        let assessment = if a8 >= 1.15 {
+            tr!("Expositionsgrenzwert erreicht oder überschritten!", "Exposure limit reached or exceeded!")
         } else if a8 >= 0.5 {
-            tr!("Auslösewert überschritten.", "Exposure action value exceeded.")
+            tr!("Auslösewert erreicht oder überschritten.", "Exposure action value reached or exceeded.")
         } else {
             tr!("unter dem Auslösewert.", "below the exposure action value.")
-        }
-    ));
+        };
+        out.summary.push(tr_fmt!(
+            "a_w = {} m/s² ({comfort}); A(8) dieser Achse = {} m/s² – {assessment}",
+            "a_w = {} m/s² ({comfort}); A(8) for this axis = {} m/s² – {assessment}",
+            fmt_num(rms),
+            fmt_num(a8)
+        ));
+    } else {
+        out.summary.push(tr_fmt!(
+            "a_w = {} m/s² ({comfort}); nur Komfortbewertung.",
+            "a_w = {} m/s² ({comfort}); comfort rating only.",
+            fmt_num(rms)
+        ));
+    }
+    out.tables.push(Table::key_values(tr!("Kennwerte", "Metrics"), metrics));
     let fplot: Vec<f64> = (0..200).map(|i| 0.1 * 10f64.powf(i as f64 * 3.5 / 199.0)).collect();
     let mag: Vec<f64> = fplot.iter().map(|f| weighting.response(*f).norm()).collect();
     out.plots.push(
@@ -416,6 +433,42 @@ pub fn din_en_60068(sig: &Signal, limit_g: Option<f64>) -> AnalysisOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn horizontal_a8_includes_axis_factor_and_seat_back_is_comfort_only() {
+        let fs = 256.0;
+        let frequency = 1.0;
+        let amplitude = 2.0_f64.sqrt() / Weighting::Wd.response(frequency).norm();
+        let sig = Signal {
+            name: "Acceleration".into(),
+            unit: "m/s²".into(),
+            values: (0..256).map(|i| amplitude * (2.0 * PI * frequency * i as f64 / fs).sin()).collect(),
+            fs,
+            t0: 0.0,
+            processing: None,
+        };
+        let horizontal = iso_2631(&sig, Weighting::Wd, 8.0).unwrap();
+        let row = horizontal.tables[0]
+            .rows
+            .iter()
+            .find(|row| row[0].display().contains("A(8)") && row[2].display() == "m/s²")
+            .unwrap();
+        let Value::Num(exposure) = row[1] else { panic!("expected numeric A(8)") };
+        assert!((exposure - 1.4).abs() < 1e-12, "A(8) = {exposure}");
+        let comfort = iso_2631(&sig, Weighting::Wc, 8.0).unwrap();
+        assert!(
+            comfort
+                .summary
+                .iter()
+                .any(|message| message.contains("nur Komfortbewertung") || message.contains("comfort rating only"))
+        );
+        assert!(
+            comfort.tables[0]
+                .rows
+                .iter()
+                .all(|row| !row[0].display().contains("A(8)") && !row[0].display().contains("2002/44"))
+        );
+    }
 
     #[test]
     fn wk_reference_values() {

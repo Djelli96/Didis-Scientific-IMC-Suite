@@ -232,18 +232,29 @@ pub fn autocorrelation(sig: &Signal) -> AnalysisOutput {
     let lags: Vec<f64> = (0..max_lag).map(|k| k as f64 / sig.fs).collect();
     let mut out = AnalysisOutput::new(tr!("Zeitbereich", "Time domain"), tr!("Autokorrelation", "Autocorrelation"), sig.label());
     // erstes Maximum nach dem ersten Nulldurchgang = Periode
-    if let Some(z) = r.iter().position(|v| *v < 0.0) {
-        let pk = peaks::find_peaks(&r[z..max_lag], &Default::default());
-        if let Some(best) = pk.iter().max_by(|a, b| a.height.total_cmp(&b.height)) {
-            let period = (z + best.index) as f64 / sig.fs;
-            out.summary.push(tr_fmt!(
-                "Dominante Periode {} s ({} Hz), Korrelation {}.",
-                "Dominant period {} s ({} Hz), correlation {}.",
-                fmt_num(period),
-                fmt_num(1.0 / period),
-                fmt_num(best.height)
-            ));
-        }
+    let period_peak = r[..max_lag].iter().position(|v| *v < 0.0).and_then(|z| {
+        peaks::find_peaks(&r[z..max_lag], &Default::default())
+            .into_iter()
+            .max_by(|a, b| a.height.total_cmp(&b.height))
+            .map(|best| (z + best.index, best.height))
+    });
+    if let Some((index, height)) = period_peak {
+        let period = index as f64 / sig.fs;
+        out.summary.push(tr_fmt!(
+            "Dominante Periode {} s ({} Hz), Korrelation {}.",
+            "Dominant period {} s ({} Hz), correlation {}.",
+            fmt_num(period),
+            fmt_num(1.0 / period),
+            fmt_num(height)
+        ));
+    } else {
+        out.summary.push(
+            tr!(
+                "Im dargestellten Verschiebungsbereich konnte keine Periode bestimmt werden.",
+                "No period could be estimated within the displayed lag range."
+            )
+            .into(),
+        );
     }
     let (lx, ly) = dsp::decimate_minmax(&lags, &r[..max_lag], 3000);
     out.plots.push(PlotSpec::xy(
@@ -253,4 +264,30 @@ pub fn autocorrelation(sig: &Signal) -> AnalysisOutput {
         vec![Series::line("r(τ)", lx, ly)],
     ));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autocorrelation_slow_sine_reports_no_period_in_displayed_range() {
+        let fs = 100.0;
+        let sig = Signal {
+            name: "Slow sine".into(),
+            unit: "V".into(),
+            values: (0..6000).map(|i| (std::f64::consts::TAU * 0.1 * i as f64 / fs).sin()).collect(),
+            fs,
+            t0: 0.0,
+            processing: None,
+        };
+        let result = autocorrelation(&sig);
+        assert_eq!(result.plots.len(), 1);
+        assert!(
+            result
+                .summary
+                .iter()
+                .any(|message| message.contains("keine Periode") || message.contains("No period"))
+        );
+    }
 }

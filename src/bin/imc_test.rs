@@ -285,7 +285,7 @@ fn select_channel<'a>(dataset: &'a Dataset, name: &str) -> Result<&'a Channel> {
 }
 
 fn observe(channel: &Channel, options: PulseOptions) -> Result<Observation> {
-    ensure!(channel.x_is_time, "Pulse acceptance testing requires a time axis");
+    acceptance::validate_window(channel, options.range.map(|(start, end)| [start, end]))?;
     let (peak, metrics) = match pulse::measure(channel, options) {
         Ok(metrics) => (metrics.peak, Some(metrics)),
         Err(error) => {

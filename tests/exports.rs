@@ -405,6 +405,40 @@ fn incomplete_combine_does_not_create_or_overwrite_output() {
 }
 
 #[test]
+fn invalid_delimiter_does_not_replace_existing_conversion() {
+    let temp = TempDir::new();
+    let input = temp.0.join("recording.json");
+    let destination = temp.0.join("recording.csv");
+    let previous = b"previous\r\nmeasurement\r\n";
+    export::write_dataset(&dataset(), &input, &ExportOptions::default()).unwrap();
+    std::fs::write(&destination, previous).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_imc_convert"))
+        .arg(&input)
+        .args(["--overwrite", "--delimiter", "\"", "--output"])
+        .arg(&temp.0)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(std::fs::read(destination).unwrap(), previous);
+}
+
+#[test]
+fn atomic_writer_preserves_existing_file_after_partial_failure() {
+    let temp = TempDir::new();
+    let destination = temp.0.join("preserve.csv");
+    std::fs::write(&destination, "original").unwrap();
+    assert!(
+        scientific_suite::io::write_atomic(&destination, |temp| {
+            assert_eq!(temp.extension(), destination.extension());
+            std::fs::write(temp, "partial replacement")?;
+            anyhow::bail!("injected export failure");
+        })
+        .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(destination).unwrap(), "original");
+}
+
+#[test]
 fn inspection_reports_values_and_block_offsets_and_fails_strict_on_warnings() {
     let temp = TempDir::new();
     let input = temp.0.join("pulse.raw");

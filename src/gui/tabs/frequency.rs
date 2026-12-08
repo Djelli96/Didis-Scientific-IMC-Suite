@@ -9,6 +9,7 @@ use crate::dsp::window::Window;
 use crate::gui::app::App;
 
 const SEGMENTS: [usize; 14] = [8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+const MAX_TIME_FREQUENCY_SEGMENT: usize = 16384;
 
 /// Bandgrenzen aus „0; 10; 100; 1000“ (Dezimalkomma erlaubt).
 fn parse_edges(s: &str) -> anyhow::Result<Vec<f64>> {
@@ -84,6 +85,18 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
                 app.analyze("PSD", move || Ok(vec![frequency::psd_analysis(&s, n, w)]));
             }
         }
+    });
+    ui.horizontal_wrapped(|ui| {
+        section(ui, tr!("Spektrogramm / STFT", "Spectrogram / STFT"));
+        ui.label(tr!("Segmentlänge", "Segment length"));
+        let nperseg = &mut app.state.p.time_frequency_nperseg;
+        egui::ComboBox::from_id_salt("time-frequency-nperseg")
+            .selected_text(nperseg.to_string())
+            .show_ui(ui, |ui| {
+                for n in SEGMENTS.into_iter().take_while(|&n| n <= MAX_TIME_FREQUENCY_SEGMENT) {
+                    ui.selectable_value(nperseg, n, n.to_string());
+                }
+            });
         if run_tip(
             ui,
             tr!("Spektrogramm", "Spectrogram"),
@@ -92,7 +105,7 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
                 "Frequency content over time (color scale in dB)"
             ),
         ) {
-            let (n, o) = (app.state.p.nperseg, app.state.p.overlap_pct);
+            let (n, o) = (app.state.p.time_frequency_nperseg.min(MAX_TIME_FREQUENCY_SEGMENT), app.state.p.overlap_pct);
             if let Some(s) = primary(app) {
                 app.analyze(tr!("Spektrogramm", "Spectrogram"), move || Ok(vec![timefreq::spectrogram(&s, n, o)]));
             }
@@ -102,7 +115,7 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
             "STFT",
             tr!("Kurzzeit-Fourier-Transformation (Betrag)", "Short-time Fourier transform (magnitude)"),
         ) {
-            let n = app.state.p.nperseg;
+            let n = app.state.p.time_frequency_nperseg.min(MAX_TIME_FREQUENCY_SEGMENT);
             if let Some(s) = primary(app) {
                 app.analyze("STFT", move || Ok(vec![timefreq::stft(&s, n)]));
             }
@@ -114,8 +127,8 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
             ui,
             tr!("Frequenzgang H1 und Kohärenz", "H1 frequency response and coherence"),
             tr!(
-                "Hauptkanal = Eingang, Zweitkanal = Ausgang. Verwendet Fenster, Segmentlänge und Überlappung von oben. Nur gemeinsame Originalsamples, ohne Resampling oder manuelle Abtastrate.",
-                "Primary = input, secondary = output. Uses the window, segment length and overlap above. Uses coincident recorded samples only, without resampling or manual sample rate.",
+                "Hauptkanal = Eingang, Zweitkanal = Ausgang. Verwendet das Fenster aus Spektrum sowie Segmentlänge und Überlappung aus Leistungsdichte. Nur gemeinsame Originalsamples, ohne Resampling oder manuelle Abtastrate.",
+                "Primary = input, secondary = output. Uses the Spectrum window and the Power spectral density segment length and overlap. Uses coincident recorded samples only, without resampling or manual sample rate.",
             ),
         ) {
             run_transfer(app);

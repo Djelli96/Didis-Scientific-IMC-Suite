@@ -56,6 +56,30 @@ fn color(c: plotters::style::RGBColor) -> Color32 {
     Color32::from_rgb(c.0, c.1, c.2)
 }
 
+/// Pool finite samples into texture pixels, top row (highest Y) first.
+/// The caller still draws the texture across the original axis extents.
+fn max_pool_heatmap<'a>(width: usize, rows: &'a [usize], z: &'a [Vec<f64>], max_side: usize) -> ([usize; 2], impl Iterator<Item = f64> + 'a) {
+    let w = width.min(max_side);
+    let h = rows.len().min(max_side);
+    let partition = |index: usize, source: usize, bins: usize| index * (source / bins) + index * (source % bins) / bins;
+    let pixels = (0..h).rev().flat_map(move |row| {
+        let visible = &rows[partition(row, rows.len(), h)..partition(row + 1, rows.len(), h)];
+        (0..w).map(move |col| {
+            let start = partition(col, width, w);
+            let end = partition(col + 1, width, w);
+            visible
+                .iter()
+                .filter_map(|&i| z.get(i))
+                .filter_map(|samples| samples.get(start..end.min(samples.len())))
+                .flatten()
+                .copied()
+                .filter(|value| value.is_finite())
+                .fold(f64::NAN, f64::max)
+        })
+    });
+    ([w, h], pixels)
+}
+
 /// Zeigt ein Diagramm. `id` muss innerhalb der Ansicht eindeutig sein.
 pub fn show(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Textures, height: f32) {
     egui::Frame::new()
@@ -152,8 +176,9 @@ fn show_inner(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Textu
             ..
         } => {
             let ly = *log_y;
-            let rows: Vec<usize> = (0..y.len()).filter(|&i| !ly || y[i] > 0.0).collect();
-            if x.is_empty() || rows.is_empty() {
+            let rows: Vec<usize> = (0..y.len()).filter(|&i| tf(y[i], ly).is_finite()).collect();
+            let max_side = ui.ctx().input(|i| i.max_texture_side);
+            if x.is_empty() || rows.is_empty() || max_side == 0 {
                 ui.label(tr!("Keine darstellbaren Daten", "No plottable data"));
                 return;
             }
@@ -163,32 +188,29 @@ fn show_inner(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Textu
                 .filter(|v| v.is_finite())
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |a, v| (a.0.min(*v), a.1.max(*v)));
             let span = if zmax > zmin { zmax - zmin } else { 1.0 };
-            let key = format!("{id}-heat");
+            let key = format!("{id}-heat-{max_side}");
             let tex = textures
                 .map
                 .entry(key)
                 .or_insert_with(|| {
-                    let (w, h) = (x.len(), rows.len());
-                    let mut img = ColorImage::new([w, h], vec![Color32::BLACK; w * h]);
-                    for (r, &i) in rows.iter().enumerate() {
-                        for j in 0..w {
-                            let v = z[i].get(j).copied().unwrap_or(f64::NAN);
-                            // Bildzeile 0 ist oben → höchste Frequenz oben
-                            img.pixels_mut()[(h - 1 - r) * w + j] = if v.is_finite() {
+                    let (size, values) = max_pool_heatmap(x.len(), &rows, z, max_side);
+                    let pixels = values
+                        .map(|v| {
+                            if v.is_finite() {
                                 color(lerp_color(&VIRIDIS, (v - zmin) / span))
                             } else {
                                 Color32::GRAY
-                            };
-                        }
-                    }
+                            }
+                        })
+                        .collect();
+                    let img = ColorImage::new(size, pixels);
                     ui.ctx().load_texture(format!("{id}-tex"), img, TextureOptions::NEAREST)
                 })
                 .clone();
-            let ys: Vec<f64> = rows.iter().map(|&i| tf(y[i], ly)).collect();
             let (x0, x1) = (x[0], x[x.len() - 1]);
-            let (y0, y1) = (ys[0], ys[ys.len() - 1]);
+            let (y0, y1) = (tf(y[rows[0]], ly), tf(y[rows[rows.len() - 1]], ly));
             let dx = if x.len() > 1 { (x1 - x0) / (x.len() - 1) as f64 } else { 1.0 };
-            let dy = if ys.len() > 1 { (y1 - y0) / (ys.len() - 1) as f64 } else { 1.0 };
+            let dy = if rows.len() > 1 { (y1 - y0) / (rows.len() - 1) as f64 } else { 1.0 };
             let size = egui::vec2((x1 - x0 + dx) as f32, (y1 - y0 + dy) as f32);
             let center = PlotPoint::new((x0 + x1) / 2.0, (y0 + y1) / 2.0);
             ui.horizontal(|ui| {
@@ -202,7 +224,7 @@ fn show_inner(ui: &mut egui::Ui, spec: &PlotSpec, id: &str, textures: &mut Textu
                 .x_axis_label(x_label.clone())
                 .y_axis_label(y_label.clone())
                 .y_axis_formatter(axis_fmt(ly))
-                .show(ui, |pu| pu.image(PlotImage::new("Heatmap", tex.id(), center, size)));
+                .show(ui, |pu| pu.image(PlotImage::new(tr!("Farbkarte", "Heatmap"), tex.id(), center, size)));
         }
         PlotSpec::Boxes { y_label, items, .. } => {
             let names: Vec<String> = items.iter().map(|i| i.0.clone()).collect();
@@ -311,5 +333,35 @@ fn colorbar(ui: &mut egui::Ui, stops: &[(u8, u8, u8)]) {
             egui::pos2(rect.left() + (k + 1) as f32 / n as f32 * rect.width(), rect.bottom()),
         );
         p.rect_filled(r, 0.0, color(lerp_color(stops, (k as f64 + 0.5) / n as f64)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::max_pool_heatmap;
+
+    #[test]
+    fn heatmap_max_pool_respects_texture_limit_and_preserves_peak() {
+        let mut z = vec![vec![0.0; 70_000]; 10];
+        z[9][69_999] = 123.0;
+        z[0][0] = 17.0;
+        let rows: Vec<_> = (0..10).collect();
+        let (size, values) = max_pool_heatmap(70_000, &rows, &z, 8192);
+        assert_eq!(size, [8192, 10]);
+        let values: Vec<_> = values.collect();
+        assert_eq!(values.len(), size[0] * size[1]);
+        assert_eq!(values[size[0] - 1], 123.0);
+        assert_eq!(values[size[0] * 9], 17.0);
+        assert_eq!(values.into_iter().fold(f64::NEG_INFINITY, f64::max), 123.0);
+    }
+
+    #[test]
+    fn heatmap_max_pool_reduces_both_axes_and_keeps_missing_cells() {
+        let z = vec![vec![1.0, 3.0], vec![], vec![0.0, 0.0, -2.0, -1.0], vec![0.0, 0.0, -4.0, -3.0]];
+        let (size, values) = max_pool_heatmap(4, &[0, 1, 2, 3], &z, 2);
+        let values: Vec<_> = values.collect();
+        assert_eq!(size, [2, 2]);
+        assert_eq!(&values[..3], &[0.0, -1.0, 3.0]);
+        assert!(values[3].is_nan());
     }
 }

@@ -27,6 +27,25 @@ use anyhow::{Context, Result, bail};
 
 use crate::data::{Dataset, RawTable};
 
+/// Write beside the destination, then replace it only after the writer and sync succeed.
+/// The temporary path keeps the extension for writers that dispatch by format.
+pub fn write_atomic(path: &Path, f: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let mut suffix = std::ffi::OsString::new();
+    if let Some(ext) = path.extension() {
+        suffix.push(".");
+        suffix.push(ext);
+    }
+    let temp = tempfile::Builder::new().prefix(".tmp-").suffix(&suffix).tempfile_in(parent)?;
+    f(temp.path())?;
+    // Reopen the path because the callback may itself atomically replace it.
+    std::fs::OpenOptions::new().write(true).open(temp.path())?.sync_all()?;
+    temp.into_temp_path()
+        .persist(path)
+        .with_context(|| tr_fmt!("Datei '{}' konnte nicht ersetzt werden", "Could not replace file '{}'", path.display()))?;
+    Ok(())
+}
+
 /// Ergebnis eines Imports.
 pub enum Loaded {
     /// Datei mit vollständiger Metainformation (IMC)
