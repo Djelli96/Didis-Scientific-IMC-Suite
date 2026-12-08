@@ -2,6 +2,7 @@
 use std::{
     collections::BTreeSet,
     fs,
+    io::{self as std_io, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -14,10 +15,11 @@ use scientific_suite::{
         export::{self, ExportOptions},
     },
 };
+use serde::Serialize;
 
 const HELP: &str = "imc_convert INPUT... [options]
 
-Convert FAMOS/IMC3, tables, JSON and HDF5 measurements using the suite's importers.
+Convert FAMOS/IMC3, WAV, tables, JSON, HDF5 and Parquet using the suite's importers.
 
   --output DIR          Output directory (default: converted)
   --format FORMAT       csv, tsv, json, raw, h5, parquet or xlsx (default: csv)
@@ -29,6 +31,10 @@ Convert FAMOS/IMC3, tables, JSON and HDF5 measurements using the suite's importe
   --absolute-time       Export time columns as ISO 8601 UTC (requires triggers)
   --zero-x-offset       Subtract each channel's first X coordinate in text output
   --list                Print metadata JSON without sample arrays; do not export
+  --channel NAME        Select an exact channel name (structured IMC3; repeatable)
+  --time-window A B     Select inclusive seconds A to B (structured IMC3 time channels)
+  --check               Import and validate each input without writing outputs
+  --status-json         Print a JSON report of checks, imports and exports to stdout
   --overwrite           Replace existing output files (never replace input files)
   -h, --help            Show help
 
@@ -45,7 +51,11 @@ struct Args {
     combine: bool,
     per_channel: bool,
     list: bool,
+    check: bool,
+    status_json: bool,
     overwrite: bool,
+    channels: Vec<String>,
+    time_window_s: Option<(f64, f64)>,
     options: ExportOptions,
 }
 
@@ -90,7 +100,16 @@ fn parse_args(args: &[String]) -> Result<Args> {
                 "--combine" => result.combine = true,
                 "--per-channel" => result.per_channel = true,
                 "--list" => result.list = true,
+                "--check" => result.check = true,
+                "--status-json" => result.status_json = true,
                 "--overwrite" => result.overwrite = true,
+                "--channel" => result.channels.push(next()?.into()),
+                "--time-window" => {
+                    let start: f64 = next()?.parse().context("Invalid time-window start")?;
+                    let end: f64 = next()?.parse().context("Invalid time-window end")?;
+                    ensure!(start.is_finite() && end.is_finite() && start <= end, "Invalid time window");
+                    result.time_window_s = Some((start, end));
+                }
                 "--absolute-time" => result.options.absolute_time = true,
                 "--zero-x-offset" => result.options.zero_x_offset = true,
                 "--delimiter" => {
@@ -110,6 +129,14 @@ fn parse_args(args: &[String]) -> Result<Args> {
         i += 1;
     }
     ensure!(!result.inputs.is_empty(), "No inputs supplied; use --help");
+    ensure!(
+        !(result.list && (result.check || result.status_json)),
+        "--list cannot be combined with --check or --status-json"
+    );
+    ensure!(
+        !(result.check && (result.combine || result.per_channel)),
+        "--check validates inputs independently; omit --combine and --per-channel"
+    );
     ensure!(
         result.list || !(result.options.absolute_time && result.options.zero_x_offset),
         "--absolute-time cannot be combined with --zero-x-offset"
@@ -133,78 +160,203 @@ fn parse_args(args: &[String]) -> Result<Args> {
     Ok(result)
 }
 
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum SourceStatus {
+    Ok {
+        path: PathBuf,
+        format: String,
+        channels: usize,
+        notes: Vec<String>,
+        import_warnings: Vec<String>,
+    },
+    Failed {
+        path: PathBuf,
+        error: String,
+    },
+}
+
+#[derive(Serialize)]
+struct OutputStatus {
+    // A combined output is associated with all successfully imported sources.
+    source: Option<PathBuf>,
+    path: PathBuf,
+    channels: usize,
+    status: &'static str,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct BatchReport {
+    schema_version: u32,
+    mode: &'static str,
+    sources: Vec<SourceStatus>,
+    outputs: Vec<OutputStatus>,
+    error: Option<String>,
+}
+
 fn run(args: Args) -> Result<()> {
+    let mut report = args.status_json.then(|| BatchReport {
+        schema_version: 1,
+        mode: if args.check {
+            "check"
+        } else if args.combine {
+            "combine"
+        } else {
+            "convert"
+        },
+        sources: Vec::new(),
+        outputs: Vec::new(),
+        error: None,
+    });
+    let result = run_batch(&args, report.as_mut());
+    if let Some(mut report) = report {
+        report.error = result.as_ref().err().map(|error| format!("{error:#}"));
+        let mut stdout = std_io::stdout().lock();
+        serde_json::to_writer_pretty(&mut stdout, &report)?;
+        writeln!(stdout)?;
+        stdout.flush()?;
+    }
+    result
+}
+
+fn run_batch(args: &Args, report: Option<&mut BatchReport>) -> Result<()> {
     let mut paths = BTreeSet::new();
     for path in &args.inputs {
-        collect_inputs(path, &args, &mut paths, true)?;
+        collect_inputs(path, args, &mut paths, true)?;
     }
     ensure!(!paths.is_empty(), "No matching input files found");
+
+    let mut batch = Batch {
+        args,
+        paths: &paths,
+        destinations: BTreeSet::new(),
+        output_ready: false,
+        failures: 0,
+        report,
+    };
     let mut datasets = Vec::new();
-    let mut errors = Vec::new();
+    let mut listings = Vec::new();
     for path in &paths {
-        match load_dataset(path) {
-            Ok(ds) => datasets.push(ds),
+        let dataset = match load_dataset(path, args).and_then(|dataset| {
+            if args.check {
+                export::validate_dataset(&dataset)?;
+            }
+            Ok(dataset)
+        }) {
+            Ok(dataset) => dataset,
             Err(error) => {
-                let message = format!("{}: {error:#}", path.display());
-                eprintln!("{message}");
-                errors.push(message);
-            }
-        }
-    }
-    if args.list {
-        let listings: Vec<_> = datasets.iter().map(export::metadata_json).collect();
-        println!("{}", serde_json::to_string_pretty(&listings)?);
-    } else if !datasets.is_empty() {
-        fs::create_dir_all(&args.output)?;
-        if args.combine {
-            datasets = vec![export::combine_datasets(&datasets)?];
-        }
-        let mut destinations = BTreeSet::new();
-        for dataset in datasets {
-            let stem = if args.combine {
-                "combined".into()
-            } else {
-                safe_name(dataset.source.file_stem().and_then(|s| s.to_str()).unwrap_or("measurement"))
-            };
-            let output_datasets: Vec<_> = if args.per_channel {
-                dataset
-                    .channels
-                    .iter()
-                    .map(|channel| {
-                        let mut ds = dataset.clone();
-                        ds.channels = vec![channel.clone()];
-                        (format!("{stem}_{}", safe_name(&channel.name)), ds)
-                    })
-                    .collect()
-            } else {
-                vec![(stem, dataset)]
-            };
-            for (name, dataset) in output_datasets {
-                let mut sequence = 1;
-                let output = loop {
-                    let suffix = if sequence == 1 { String::new() } else { format!("_{sequence}") };
-                    let candidate = args.output.join(format!("{name}{suffix}.{}", args.format));
-                    if destinations.insert(candidate.clone()) {
-                        break candidate;
-                    }
-                    sequence += 1;
-                };
-                match save(&dataset, &output, &args, &paths) {
-                    Ok(()) => eprintln!("{}: {} channels → {}", dataset.source.display(), dataset.channels.len(), output.display()),
-                    Err(error) => {
-                        let message = format!("{}: {error:#}", output.display());
-                        eprintln!("{message}");
-                        errors.push(message);
-                    }
+                let error = format!("{error:#}");
+                eprintln!("{}: {error}", path.display());
+                batch.failures += 1;
+                if let Some(report) = &mut batch.report {
+                    report.sources.push(SourceStatus::Failed { path: path.clone(), error });
                 }
+                continue;
             }
+        };
+        if let Some(report) = &mut batch.report {
+            report.sources.push(SourceStatus::Ok {
+                path: path.clone(),
+                format: dataset.format.clone(),
+                channels: dataset.channels.len(),
+                notes: dataset.notes.clone(),
+                import_warnings: dataset.metadata.import_warnings.clone(),
+            });
+        }
+        if args.list {
+            listings.push(export::metadata_json(&dataset));
+        } else if args.check {
+            eprintln!("{}: {} channels checked", path.display(), dataset.channels.len());
+        } else if args.combine {
+            datasets.push(dataset);
+        } else {
+            let stem = safe_name(dataset.source.file_stem().and_then(|s| s.to_str()).unwrap_or("measurement"));
+            batch.write_outputs(dataset, &stem, Some(path))?;
         }
     }
-    ensure!(errors.is_empty(), "{} file(s) failed", errors.len());
+
+    if args.list {
+        println!("{}", serde_json::to_string_pretty(&listings)?);
+    } else if args.combine {
+        ensure!(batch.failures == 0, "{} input file(s) failed; no combined output was written", batch.failures);
+        let combined = export::combine_datasets(&datasets)?;
+        drop(datasets);
+        batch.write_outputs(combined, "combined", None)?;
+    }
+    ensure!(batch.failures == 0, "{} file(s) failed", batch.failures);
     Ok(())
 }
 
-fn load_dataset(path: &Path) -> Result<Dataset> {
+struct Batch<'a> {
+    args: &'a Args,
+    paths: &'a BTreeSet<PathBuf>,
+    destinations: BTreeSet<PathBuf>,
+    output_ready: bool,
+    failures: usize,
+    report: Option<&'a mut BatchReport>,
+}
+
+impl Batch<'_> {
+    fn write_outputs(&mut self, mut dataset: Dataset, stem: &str, source: Option<&Path>) -> Result<()> {
+        if !self.output_ready {
+            fs::create_dir_all(&self.args.output)?;
+            self.output_ready = true;
+        }
+        if self.args.per_channel {
+            // Move each channel into the export view, without cloning samples or
+            // changing dataset metadata required by the existing writers.
+            let channels = std::mem::take(&mut dataset.channels);
+            for channel in channels {
+                let name = format!("{stem}_{}", safe_name(&channel.name));
+                dataset.channels.push(channel);
+                self.write_one(&dataset, &name, source);
+                dataset.channels.clear();
+            }
+        } else {
+            self.write_one(&dataset, stem, source);
+        }
+        Ok(())
+    }
+
+    fn write_one(&mut self, dataset: &Dataset, name: &str, source: Option<&Path>) {
+        let mut sequence = 1;
+        let output = loop {
+            let suffix = if sequence == 1 { String::new() } else { format!("_{sequence}") };
+            let candidate = self.args.output.join(format!("{name}{suffix}.{}", self.args.format));
+            if self.destinations.insert(candidate.clone()) {
+                break candidate;
+            }
+            sequence += 1;
+        };
+        let error = match save(dataset, &output, self.args, self.paths) {
+            Ok(()) => {
+                eprintln!("{}: {} channels → {}", dataset.source.display(), dataset.channels.len(), output.display());
+                None
+            }
+            Err(error) => {
+                let error = format!("{error:#}");
+                eprintln!("{}: {error}", output.display());
+                self.failures += 1;
+                Some(error)
+            }
+        };
+        if let Some(report) = &mut self.report {
+            report.outputs.push(OutputStatus {
+                source: source.map(Path::to_path_buf),
+                path: output,
+                channels: dataset.channels.len(),
+                status: if error.is_some() { "failed" } else { "ok" },
+                error,
+            });
+        }
+    }
+}
+
+fn load_dataset(path: &Path, args: &Args) -> Result<Dataset> {
+    if !args.channels.is_empty() || args.time_window_s.is_some() {
+        return io::imc3::read_selected_file(path, &args.channels, args.time_window_s).map(|(dataset, _)| dataset);
+    }
     match io::load(path)? {
         Loaded::Dataset(ds, _) => Ok(ds),
         Loaded::Table(table) => table.to_dataset(&table.suggest_config()),
@@ -255,7 +407,24 @@ fn known_extension(path: &Path) -> bool {
     path.extension().and_then(|s| s.to_str()).is_some_and(|s| {
         matches!(
             s.to_ascii_lowercase().as_str(),
-            "raw" | "dat" | "imc" | "imc3" | "csv" | "tsv" | "txt" | "asc" | "json" | "h5" | "hdf5" | "parquet" | "xlsx" | "xlsm" | "xls" | "xlsb" | "ods"
+            "raw"
+                | "dat"
+                | "imc"
+                | "imc3"
+                | "csv"
+                | "tsv"
+                | "txt"
+                | "asc"
+                | "json"
+                | "h5"
+                | "hdf5"
+                | "parquet"
+                | "xlsx"
+                | "xlsm"
+                | "xls"
+                | "xlsb"
+                | "ods"
+                | "wav"
         )
     })
 }

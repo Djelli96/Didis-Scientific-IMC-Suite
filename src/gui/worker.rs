@@ -10,6 +10,7 @@ use anyhow::anyhow;
 use eframe::egui;
 
 use super::state::LoadedData;
+use crate::acceptance::TestReport;
 use crate::data::Channel;
 use crate::locale::Language;
 use crate::report::AnalysisOutput;
@@ -17,6 +18,7 @@ use crate::report::AnalysisOutput;
 pub enum Output {
     Results(Vec<AnalysisOutput>),
     Loaded(Box<LoadedData>),
+    Imc3Preview(PathBuf, Vec<crate::io::imc3::ChannelPreview>),
     /// Neuer Kanal für die Datenversion, aus der er berechnet wurde.
     NewChannel {
         revision: Arc<()>,
@@ -24,6 +26,7 @@ pub enum Output {
         result: Option<AnalysisOutput>,
     },
     Exported(PathBuf),
+    TestEvaluated(Arc<TestReport>),
 }
 
 pub struct Finished {

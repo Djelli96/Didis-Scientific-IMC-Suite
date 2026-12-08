@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "name": "Stromstoß und Versorgung",
+  "revision": "1.0",
+  "channels": [
+    {
+      "name": "Strom L1",
+      "unit": "A",
+      "time_window_s": [0.0, 0.01],
+      "polarity": "positive",
+      "baseline": 0.0,
+      "width_fraction": 0.5,
+      "limits": {
+        "peak_min": 10.0,
+        "peak_max": 30.0,
+        "width_max_s": 0.0005,
+        "i2t_max_a2s": 0.3
+      }
+    },
+    {
+      "name": "Versorgungsspannung",
+      "unit": "V",
+      "time_window_s": [0.0, 0.01],
+      "limits": {
+        "voltage_min_v": 22.0
+      }
+    }
+  ]
+}

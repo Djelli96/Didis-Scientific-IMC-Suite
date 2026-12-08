@@ -1,6 +1,7 @@
 //! Fachliche Auswertungen. Jede Funktion liefert ein
 //! [`AnalysisOutput`](crate::report::AnalysisOutput) mit Tabellen und Diagrammen.
 
+pub mod acquisition;
 pub mod anomaly;
 pub mod calculator;
 pub mod characteristic;
@@ -13,6 +14,8 @@ pub mod norms;
 pub mod pulse;
 pub mod quality;
 pub mod quantity;
+pub mod resampling;
+pub mod spectral_transfer;
 pub mod statistics;
 pub mod timedomain;
 pub mod timefreq;
@@ -37,6 +40,15 @@ pub struct Signal {
 
 impl Signal {
     pub(crate) fn validate_time_axis(ch: &Channel, has_rate_override: bool) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            ch.metadata.derivation.as_ref().is_none_or(|derivation| {
+                !matches!(derivation.operation, crate::data::DerivationOperation::Resample { .. }) || ch.metadata.segments.len() <= 1
+            }),
+            tr!(
+                "Der neu abgetastete Kanal enthält getrennte Aufnahmeblöcke. Bitte die Segmente einzeln auswerten.",
+                "The resampled channel contains separate acquisition blocks. Analyze the segments individually."
+            )
+        );
         if let crate::data::XAxis::Explicit(x) = &ch.x {
             anyhow::ensure!(x.len() == ch.len(), "Channel '{}': X/Y lengths differ", ch.name);
             anyhow::ensure!(x.iter().all(|v| v.is_finite()), "Channel '{}': non-finite X coordinates", ch.name);

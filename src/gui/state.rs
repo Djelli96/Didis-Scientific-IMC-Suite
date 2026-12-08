@@ -92,6 +92,9 @@ pub struct Params {
     pub waterfall_lines: usize,
     // Filter & Qualität
     pub filter: FilterSpec,
+    pub resample_rate_hz: f64,
+    pub resample_max_gap_s: f64,
+    pub resample_to_reference: bool,
     pub contamination: f64,
     pub type_b: Vec<uncertainty::TypeB>,
     pub coverage_k: f64,
@@ -133,6 +136,7 @@ pub struct Params {
     pub export_zero_x: bool,
     // Mechanik & Ereignisse
     pub rainflow_bins: usize,
+    pub rainflow_matrix: fatigue::MatrixSettings,
     pub use_sn: bool,
     pub sn: fatigue::SnCurve,
     pub threshold: f64,
@@ -160,6 +164,9 @@ impl Default for Params {
             octave_fraction: 3,
             waterfall_lines: 30,
             filter: FilterSpec::default(),
+            resample_rate_hz: 1000.0,
+            resample_max_gap_s: 0.0,
+            resample_to_reference: false,
             contamination: 0.01,
             type_b: vec![uncertainty::TypeB {
                 name: tr!("Kalibrierung Sensor", "Sensor calibration").into(),
@@ -201,6 +208,7 @@ impl Default for Params {
             export_absolute_time: false,
             export_zero_x: false,
             rainflow_bins: 32,
+            rainflow_matrix: fatigue::MatrixSettings::default(),
             use_sn: false,
             sn: fatigue::SnCurve {
                 slope: 5.0,

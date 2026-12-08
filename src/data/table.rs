@@ -111,6 +111,13 @@ impl RawTable {
             let ch = match &time {
                 Some(t) => {
                     // Lücken mit bekanntem Zeitpunkt bleiben im Raster für spätere Interpolation.
+                    if t.iter().zip(col).any(|(x, y)| !x.is_finite() && y.is_finite()) {
+                        ds.warn_import(tr_fmt!(
+                            "Kanal '{}': Messwerte ohne gültigen Zeitstempel wurden ausgelassen.",
+                            "Channel '{}': samples without a valid timestamp were skipped.",
+                            self.headers[ci]
+                        ));
+                    }
                     let (mut xs, mut vs): (Vec<_>, Vec<_>) = t.iter().copied().zip(col.iter().copied()).filter(|(t, _)| t.is_finite()).unzip();
                     let Some(first) = vs.iter().position(|v| v.is_finite()) else {
                         continue;
@@ -160,7 +167,7 @@ impl RawTable {
                 cfg.time_unit_seconds
             ));
         } else {
-            ds.notes.push(tr_fmt!(
+            ds.warn_import(tr_fmt!(
                 "Keine Zeit-Spalte: Abtastrate {} Hz angenommen.",
                 "No time column: assumed a sample rate of {} Hz.",
                 cfg.fallback_rate

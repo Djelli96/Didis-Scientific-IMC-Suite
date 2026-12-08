@@ -132,8 +132,8 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
             ui,
             tr!("Ordnungsspektrum", "Order spectrum"),
             tr!(
-                "Amplituden über Vielfachen der Drehfrequenz.\nMit Tacho: winkelsynchrones Resampling – auch bei Hochlauf/Auslauf scharf.",
-                "Amplitude versus multiples of the rotational frequency.\nWith a tachometer, angle-synchronous resampling keeps orders distinct during startup and rundown.",
+                "Amplituden über Vielfachen der Drehfrequenz.\nMit Tacho: Winkelabtastung mit Anti-Aliasing und bei ausreichender Drehzahlvariation eine Ordnungskarte.",
+                "Amplitude versus multiples of the rotational frequency.\nWith a tachometer: angle resampling with anti-aliasing and an order map when speed varies sufficiently.",
             ),
         ) {
             order_action(app);
@@ -193,6 +193,7 @@ fn velocity_channel(app: &mut App) {
     let Some(data) = app.state.active_data() else { return };
     let revision = data.revision.clone();
     let Some(source) = data.ds.channels.get(app.state.primary) else { return };
+    let source_name = source.name.clone();
     let source_grid = match source.x {
         XAxis::Uniform { dx, x0 } => Some((dx, x0, source.len())),
         XAxis::Explicit(_) => None,
@@ -201,6 +202,14 @@ fn velocity_channel(app: &mut App) {
     metadata.trigger_time = metadata.trigger_time.or_else(|| data.ds.trigger_time.clone());
     let (f1, f2) = (app.state.p.f_low, app.state.p.f_high);
     let Some(s) = primary(app) else { return };
+    metadata.derivation = Some(crate::data::Derivation::new(
+        vec![source_name],
+        crate::data::DerivationOperation::Velocity {
+            lower_hz: f1,
+            upper_hz: f2,
+            sample_rate_hz: s.fs,
+        },
+    ));
     // Signal preparation can trim missing endpoints or replace an overridden
     // sample grid. Original segment indexes then no longer address this output.
     if source_grid.is_none_or(|(dx, x0, len)| dx != 1.0 / s.fs || x0 != s.t0 || len != s.values.len()) {

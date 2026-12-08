@@ -15,8 +15,13 @@ pub mod parquet;
 pub mod raw_export;
 pub mod tabular;
 pub mod text;
+mod wav;
 
-use std::path::Path;
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Read},
+    path::Path,
+};
 
 use anyhow::{Context, Result, bail};
 
@@ -45,7 +50,14 @@ pub fn load(path: &Path) -> Result<Loaded> {
     if ext == "json" {
         return Ok(Loaded::Dataset(export::read_json(path)?, Vec::new()));
     }
-    let bytes = std::fs::read(path).with_context(|| tr_fmt!("Datei '{}' kann nicht gelesen werden", "Could not read file '{}'", path.display()))?;
+    let read_error = || tr_fmt!("Datei '{}' kann nicht gelesen werden", "Could not read file '{}'", path.display());
+    let mut file = BufReader::new(File::open(path).with_context(read_error)?);
+    if imc3::looks_like_structured(file.fill_buf().with_context(read_error)?) {
+        let (dataset, reports) = imc3::read_selected_file(path, &[], None).context("IMC3 import failed")?;
+        return loaded_imc3(path, dataset, reports);
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).with_context(read_error)?;
     if bytes.starts_with(b"PAR1") {
         return Ok(Loaded::Dataset(parquet::read_file(path)?, Vec::new()));
     }
@@ -53,18 +65,18 @@ pub fn load(path: &Path) -> Result<Loaded> {
         return Ok(Loaded::Dataset(hdf5::read_file(path)?, Vec::new()));
     }
     if imc3::looks_like_imc3(&bytes) {
-        let (mut ds, reports) = imc3::read_bytes(&bytes).context("IMC3 import failed")?;
-        ds.source = path.to_path_buf();
-        if ds.channels.len() == 1 && (ds.channels[0].name.is_empty() || ds.channels[0].name == "channel") {
-            ds.channels[0].name = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
-        }
-        export::validate_dataset(&ds)?;
-        return Ok(Loaded::Dataset(ds, reports));
+        let (dataset, reports) = imc3::read_bytes(&bytes).context("IMC3 import failed")?;
+        return loaded_imc3(path, dataset, reports);
     }
     if imc::keys::looks_like_imc(&bytes) {
         let (mut ds, reports) = imc::read_bytes(&bytes).context(tr!("IMC-RAW-Datei konnte nicht gelesen werden", "Could not read the IMC RAW file"))?;
         ds.source = path.to_path_buf();
         return Ok(Loaded::Dataset(ds, reports));
+    }
+    if ext == "wav" || wav::looks_like(&bytes) {
+        let mut dataset = wav::read_bytes(&bytes).context("WAV import failed")?;
+        dataset.source = path.to_path_buf();
+        return Ok(Loaded::Dataset(dataset, Vec::new()));
     }
     if is_probably_binary(&bytes) {
         bail!(
@@ -82,6 +94,20 @@ pub fn load(path: &Path) -> Result<Loaded> {
     table.source = path.to_path_buf();
     table.format = format!("Text ({})", ext.to_uppercase());
     Ok(Loaded::Table(table))
+}
+
+fn loaded_imc3(path: &Path, mut ds: Dataset, mut reports: Vec<imc::ChannelReport>) -> Result<Loaded> {
+    ds.source = path.into();
+    if let [channel] = ds.channels.as_mut_slice()
+        && (channel.name.is_empty() || channel.name == "channel")
+    {
+        channel.name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        if let [report] = reports.as_mut_slice() {
+            report.name.clone_from(&channel.name);
+        }
+    }
+    export::validate_dataset(&ds)?;
+    Ok(Loaded::Dataset(ds, reports))
 }
 
 fn is_probably_binary(bytes: &[u8]) -> bool {

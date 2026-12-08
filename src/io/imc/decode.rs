@@ -136,7 +136,7 @@ fn find_sample_block(file: &ImcFile, index: i64) -> Option<SampleBlock> {
     file.sample_blocks.iter().find(|s| s.index == index).copied()
 }
 
-pub(super) fn decode_value(b: &[u8], fmt: NumberFormat, le: bool) -> f64 {
+pub(in crate::io) fn decode_value(b: &[u8], fmt: NumberFormat, le: bool) -> f64 {
     macro_rules! rd {
         ($t:ty, $n:expr) => {{
             let mut a = [0u8; $n];

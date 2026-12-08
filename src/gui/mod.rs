@@ -7,12 +7,17 @@
 //! * [`results`]   – Ergebnisanzeige mit Übernahme in den Bericht
 //! * [`plot_view`] – interaktive Diagramme
 
+mod acceptance;
 mod app;
 mod curve;
 mod plot_view;
+mod preview;
 mod results;
+mod selective_import;
 mod showcase;
 mod state;
+#[cfg(windows)]
+mod studio;
 mod tabs;
 mod worker;
 

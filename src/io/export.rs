@@ -90,6 +90,7 @@ pub fn combine_datasets(datasets: &[Dataset]) -> Result<Dataset> {
             .unwrap_or("measurement");
         result.notes.push(format!("Source: {source} ({})", dataset.format));
         result.notes.extend(dataset.notes.clone());
+        result.metadata.import_warnings.extend(dataset.metadata.import_warnings.iter().cloned());
         let prefix = format!("source.{source_index}");
         for (key, value) in [
             ("path", source.clone()),
@@ -222,7 +223,7 @@ pub fn metadata_json(ds: &Dataset) -> Value {
                 "sample_rate_hz":c.sample_rate(),"x":axis,"x_is_time":c.x_is_time,
                 "x_unit":c.x_unit,"source_x_unit":c.source_x_unit,
                 "group":c.metadata.group,"trigger_time":c.metadata.trigger_time,
-                "segments":c.metadata.segments,"properties":c.metadata.properties,
+                "segments":c.metadata.segments,"properties":c.metadata.properties,"derivation":c.metadata.derivation,
                 "complex":c.metadata.complex.as_ref().map(|v| json!({"field_type":v.field_type,"unit":v.unit,"samples":v.values.len()})),
                 "exact_integer_type":c.metadata.exact_integers.as_ref().map(|v| match v { ExactIntegers::Unsigned(_)=>"uint64",ExactIntegers::Signed(_)=>"int64" })})
         }).collect::<Vec<_>>()

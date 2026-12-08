@@ -1,4 +1,6 @@
 //! Measurement workspace: curves first, import details and export on demand.
+mod acquisition;
+
 use crate::data::Channel;
 use crate::gui::{app::App, curve, state::LogLevel, worker::Output};
 use crate::report::fmt_num;
@@ -165,6 +167,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 app.state.sync_selection();
             }
             egui::CollapsingHeader::new(tr!("Metadaten und Importhinweise", "Metadata and import notes")).show(ui, |ui| {
+                if ui.button(tr!("Metadaten als JSON kopieren", "Copy metadata as JSON")).clicked() {
+                    match serde_json::to_string_pretty(&crate::io::export::metadata_json(&ds)) {
+                        Ok(json) => ui.ctx().copy_text(json),
+                        Err(error) => app.state.log(LogLevel::Error, error.to_string()),
+                    }
+                }
                 if !ds.metadata.origin.is_empty() {
                     ui.label(&ds.metadata.origin);
                 }
@@ -210,6 +218,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     }
                 }
                 for ch in &ds.channels {
+                    if let Some(derivation) = &ch.metadata.derivation {
+                        ui.label(tr_fmt!(
+                            "{} – berechnet aus: {}",
+                            "{} – derived from: {}",
+                            ch.name,
+                            derivation.inputs.join(", ")
+                        ));
+                    }
                     if ch.metadata.complex.is_some() {
                         ui.label(tr_fmt!(
                             "Komplexer Kanal: {} (zweite Komponente bleibt in RAW/JSON/HDF5/Parquet erhalten)",
@@ -238,6 +254,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                             aux.values = c.values.clone();
                             aux.comment = tr_fmt!("berechnet: zweite Komponente von {}", "calculated: second component of {}", ch.name);
                             aux.metadata = ch.metadata.for_derived_channel(true);
+                            aux.metadata.derivation = Some(crate::data::Derivation::new(
+                                vec![ch.name.clone()],
+                                crate::data::DerivationOperation::ComplexComponent { field_type: c.field_type },
+                            ));
                             added.push(aux);
                         }
                     }
@@ -247,6 +267,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     app.state.sync_selection();
                 }
             });
+            acquisition::show(ui, &ds);
             export_controls(ui, app, &ds);
             if ds.channels.iter().any(Channel::is_derived) && ui.small_button(tr!("Berechnete Kanäle entfernen", "Remove derived channels")).clicked() {
                 let data = &mut app.state.files[active];

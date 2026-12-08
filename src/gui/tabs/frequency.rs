@@ -4,11 +4,11 @@
 use eframe::egui;
 
 use super::{combo, int, log_err, num, primary, run_tip, section};
-use crate::analysis::{frequency, timefreq};
+use crate::analysis::{frequency, spectral_transfer, timefreq};
 use crate::dsp::window::Window;
 use crate::gui::app::App;
 
-const SEGMENTS: [usize; 9] = [256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+const SEGMENTS: [usize; 14] = [8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
 
 /// Bandgrenzen aus „0; 10; 100; 1000“ (Dezimalkomma erlaubt).
 fn parse_edges(s: &str) -> anyhow::Result<Vec<f64>> {
@@ -109,6 +109,19 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         }
     });
     ui.horizontal_wrapped(|ui| {
+        section(ui, tr!("Zwei Kanäle", "Two channels"));
+        if run_tip(
+            ui,
+            tr!("Frequenzgang H1 und Kohärenz", "H1 frequency response and coherence"),
+            tr!(
+                "Hauptkanal = Eingang, Zweitkanal = Ausgang. Verwendet Fenster, Segmentlänge und Überlappung von oben. Nur gemeinsame Originalsamples, ohne Resampling oder manuelle Abtastrate.",
+                "Primary = input, secondary = output. Uses the window, segment length and overlap above. Uses coincident recorded samples only, without resampling or manual sample rate.",
+            ),
+        ) {
+            run_transfer(app);
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
         section(ui, tr!("Bänder", "Bands"));
         ui.label(tr!("Bandgrenzen", "Band edges"));
         ui.add(egui::TextEdit::singleline(&mut app.state.p.band_edges).desired_width(180.0))
@@ -190,6 +203,31 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         {
             app.analyze("Wavelet", move || Ok(vec![timefreq::wavelet(&s)]));
         }
+    });
+}
+
+fn run_transfer(app: &mut App) {
+    let Some(data) = app.state.active_data() else { return };
+    let input = app.state.primary;
+    let output = app.state.secondary;
+    if input == output || output >= data.ds.channels.len() || input >= data.ds.channels.len() {
+        log_err(
+            app,
+            anyhow::anyhow!(tr!(
+                "Wähle links zwei verschiedene Kanäle (Hauptkanal = Eingang, Zweitkanal = Ausgang).",
+                "Select two different channels on the left (primary = input, secondary = output)."
+            )),
+        );
+        return;
+    }
+    let data = data.ds.clone();
+    let settings = spectral_transfer::Settings {
+        window: app.state.p.window,
+        segment_len: app.state.p.nperseg,
+        overlap_pct: app.state.p.overlap_pct,
+    };
+    app.analyze(tr!("Frequenzgang H1", "H1 frequency response"), move || {
+        Ok(vec![spectral_transfer::analysis(&data.channels[input], &data.channels[output], settings)?])
     });
 }
 

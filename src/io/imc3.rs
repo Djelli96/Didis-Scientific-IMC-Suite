@@ -1,13 +1,14 @@
-//! Bounded reader for the documented/observed IMC3 subset used by imc STUDIO.
-//!
-//! Unlike a marker regex over the whole file, this scanner advances over complete
-//! length-delimited RC5 payloads. Binary samples may contain arbitrary marker bytes.
-//! Only CM1 type 7 (little-endian float32) is verified by the reference converter.
-//! An unknown type is an error, never a request to guess from plausible samples.
+//! Bounded reader for structured IMC3 files and the previously supported
+//! single-channel subset. Binary sample payloads are never searched for keys
+//! when their lengths are known.
+
+mod structured;
 
 use super::imc::ChannelReport;
 use crate::data::{Channel, Dataset, XAxis, units};
 use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
+use std::path::Path;
 
 const HEADER: &[u8] = b"|imc3,1;";
 
@@ -15,9 +16,42 @@ pub fn looks_like_imc3(bytes: &[u8]) -> bool {
     bytes.starts_with(HEADER)
 }
 
+pub(super) fn looks_like_structured(bytes: &[u8]) -> bool {
+    looks_like_imc3(bytes) && bytes[HEADER.len()..].starts_with(b"|CB1")
+}
+
+/// Channel summary computed from the structured file's descriptors and index.
+/// Explicit X coordinates and their sample rate are unknown without sample I/O.
+#[derive(Clone, Debug, Serialize)]
+pub struct ChannelPreview {
+    pub id: u32,
+    pub name: String,
+    pub unit: String,
+    pub samples: usize,
+    pub x_unit: String,
+    pub x_is_time: bool,
+    pub x_start: Option<f64>,
+    pub x_end: Option<f64>,
+    pub sample_rate_hz: Option<f64>,
+    pub trigger_time: Option<String>,
+}
+
+/// Inspect structured IMC3 channel metadata without reading sample payloads.
+pub fn preview_file(path: &Path) -> Result<Vec<ChannelPreview>> {
+    structured::preview_file(path)
+}
+
+/// Load exact channel names from a structured IMC3 file without decoding other
+/// channels. Empty names select all channels. The optional time window is
+/// inclusive, in physical seconds, and requires time-axis channels.
+pub fn read_selected_file(path: &Path, names: &[String], time_window_s: Option<(f64, f64)>) -> Result<(Dataset, Vec<ChannelReport>)> {
+    structured::read_file(path, names, time_window_s)
+}
+
 struct Block<'a> {
     marker: &'a [u8],
     bytes: &'a [u8],
+    offset: usize,
 }
 
 fn is_marker(bytes: &[u8], pos: usize) -> bool {
@@ -87,6 +121,7 @@ fn blocks(bytes: &[u8]) -> Result<Vec<Block<'_>>> {
         result.push(Block {
             marker,
             bytes: &bytes[pos..end],
+            offset: pos,
         });
         pos = if end < bytes.len() && is_marker(bytes, end) {
             end
@@ -141,6 +176,24 @@ fn axis(block: Option<&Block<'_>>, label: &str, ch: &mut Channel) -> Result<(f64
 }
 
 pub fn read_bytes(bytes: &[u8]) -> Result<(Dataset, Vec<ChannelReport>)> {
+    if looks_like_structured(bytes) {
+        return structured::read(bytes);
+    }
+    read_legacy(bytes)
+}
+
+/// Return each recognized block's name, file byte offset and full span.
+pub fn inspect_blocks(bytes: &[u8]) -> Result<Vec<(String, usize, usize)>> {
+    if looks_like_structured(bytes) {
+        return structured::inspect(bytes);
+    }
+    Ok(blocks(bytes)?
+        .into_iter()
+        .map(|block| (String::from_utf8_lossy(&block.marker[1..]).into_owned(), block.offset, block.bytes.len()))
+        .collect())
+}
+
+fn read_legacy(bytes: &[u8]) -> Result<(Dataset, Vec<ChannelReport>)> {
     let blocks = blocks(bytes)?;
     let first = |m: &[u8]| blocks.iter().find(|b| b.marker == m);
     ensure!(
@@ -234,8 +287,7 @@ pub fn read_bytes(bytes: &[u8]) -> Result<(Dataset, Vec<ChannelReport>)> {
         ..Default::default()
     };
     if first(b"|CC1").is_none() {
-        ds.notes
-            .push("IMC3: no X-axis metadata; sample index is used (sampling frequency unknown).".into());
+        ds.warn_import("IMC3: no X-axis metadata; sample index is used (sampling frequency unknown).".into());
     }
     if !rc && !rn {
         bail!("IMC3 has neither RC5 nor RN1 sample data");

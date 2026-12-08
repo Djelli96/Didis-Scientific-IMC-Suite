@@ -41,11 +41,12 @@ pub struct Channel {
 }
 
 impl Channel {
-    /// Generated channels carry a provenance prefix in the language of the job.
+    /// Old files may only contain a localized provenance prefix.
     pub(crate) fn is_derived(&self) -> bool {
-        ["berechnet:", "gefiltert:", "calculated:", "filtered:"]
-            .iter()
-            .any(|prefix| self.comment.starts_with(prefix))
+        self.metadata.derivation.is_some()
+            || ["berechnet:", "gefiltert:", "calculated:", "filtered:"]
+                .iter()
+                .any(|prefix| self.comment.starts_with(prefix))
     }
 
     pub fn len(&self) -> usize {
@@ -116,6 +117,14 @@ impl Channel {
         let mut result = self.clone();
         result.name = format!("{} / Segment {}", self.name, index + 1);
         result.comment = tr_fmt!("berechnet: Segment {} aus {}", "calculated: segment {} from {}", index + 1, self.name);
+        result.metadata.derivation = Some(Derivation::new(
+            vec![self.name.clone()],
+            DerivationOperation::Segment {
+                index,
+                first_sample: segment.start,
+                samples: segment.len,
+            },
+        ));
         result.values = self.values[segment.start..end].to_vec();
         result.x = match &self.x {
             XAxis::Uniform { dx, .. } => XAxis::Uniform {
@@ -187,6 +196,11 @@ pub struct Dataset {
 }
 
 impl Dataset {
+    pub(crate) fn warn_import(&mut self, warning: String) {
+        self.notes.push(warning.clone());
+        self.metadata.import_warnings.push(warning);
+    }
+
     pub fn channel_names(&self) -> Vec<String> {
         self.channels.iter().map(|c| c.name.clone()).collect()
     }

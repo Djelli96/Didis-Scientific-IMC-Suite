@@ -85,12 +85,306 @@ fn imc3_rn1_eof_and_ambiguous_second_channel() {
     assert!(imc3::read_bytes(&bytes).unwrap_err().to_string().contains("Ambiguous"));
 }
 
+fn counted_text(bytes: &mut Vec<u8>, text: &str) {
+    bytes.extend((text.len() as u16).to_le_bytes());
+    bytes.extend(text.as_bytes());
+}
+
+fn structured_header(variant: u8) -> Vec<u8> {
+    let mut bytes = b"|imc3,1;|CB1".to_vec();
+    bytes.extend(37_u32.to_le_bytes());
+    bytes.extend(99_u32.to_le_bytes());
+    bytes.extend([variant, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(b"|CL1");
+    bytes.extend(65001_u16.to_le_bytes());
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend(b"|CO1");
+    counted_text(&mut bytes, "Gerät");
+    counted_text(&mut bytes, "");
+    bytes
+}
+
+fn structured_counts(bytes: &mut Vec<u8>, channels: u32) {
+    bytes.extend(b"|CA1");
+    for count in [0, channels, channels, 0, 0] {
+        bytes.extend(count.to_le_bytes());
+    }
+}
+
+fn structured_footer(bytes: &mut Vec<u8>, raw_end: usize) {
+    bytes.extend(b"|CJ1");
+    bytes.extend(37_u32.to_le_bytes());
+    bytes.extend((raw_end as u64).to_le_bytes());
+    bytes.extend(99_u32.to_le_bytes());
+    bytes.extend(32_u32.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend(b"|CE1");
+}
+
+fn numeric_component(bytes: &mut Vec<u8>, code: u8, unit: &str, scale: f64, offset: f64) {
+    bytes.extend(b"|CM1");
+    bytes.extend([code, 0, 0, 0]);
+    bytes.extend(scale.to_le_bytes());
+    bytes.extend(offset.to_le_bytes());
+    counted_text(bytes, unit);
+}
+
+fn channel_descriptor(bytes: &mut Vec<u8>, id: u32, name: &str, dtype: u8, raw_and_trigger: Option<(u64, f64)>, x_unit: Option<&str>) {
+    bytes.extend(b"|CC1");
+    bytes.extend(id.to_le_bytes());
+    bytes.extend(0.25_f64.to_le_bytes());
+    bytes.extend(1.0_f64.to_le_bytes());
+    bytes.extend([0; 8]); // Group and default chunk length.
+    bytes.extend([0, 0, if x_unit.is_some() { 2 } else { 1 }, 0]);
+    counted_text(bytes, if x_unit.is_some() { "" } else { "ms" });
+    numeric_component(bytes, dtype, "V", 2.0, -1.0);
+    if let Some(unit) = x_unit {
+        numeric_component(bytes, 8, unit, 0.5, 0.0);
+    }
+    if let Some((raw_bytes, trigger)) = raw_and_trigger {
+        bytes.extend(b"|CH1");
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(trigger.to_le_bytes());
+        bytes.extend(raw_bytes.to_le_bytes());
+        bytes.extend(raw_bytes.to_le_bytes());
+        bytes.extend(0_u64.to_le_bytes());
+    }
+    bytes.extend(b"|CN1\0");
+    counted_text(bytes, name);
+    counted_text(bytes, "Name mit |CC1, kein Block");
+}
+
+#[test]
+fn imc3_structured_bundle_preserves_channel_order_explicit_x_and_calibration() {
+    let mut bytes = structured_header(0);
+    bytes.extend(b"|RR1|RN1");
+    let marker_sample = f32::from_le_bytes(*b"|CC1");
+    bytes.extend(marker_sample.to_le_bytes());
+    bytes.extend(3_f32.to_le_bytes());
+    bytes.extend(4_i16.to_le_bytes());
+    bytes.extend((-2_i16).to_le_bytes());
+    bytes.extend(4_f64.to_le_bytes());
+    bytes.extend(2_f64.to_le_bytes());
+    let raw_end = bytes.len();
+    bytes.extend(b"|RE1");
+    structured_counts(&mut bytes, 2);
+    channel_descriptor(&mut bytes, 7, "Drehzahl", 7, Some((8, 1.25)), None);
+    channel_descriptor(&mut bytes, 2, "Kennlinie", 4, Some((20, 1.25)), Some("A"));
+    structured_footer(&mut bytes, raw_end);
+
+    let (dataset, reports) = imc3::read_bytes(&bytes).unwrap();
+    assert_eq!(dataset.metadata.origin, "Gerät");
+    assert_eq!(dataset.trigger_time.as_deref(), Some("1980-01-01T00:00:01.250Z"));
+    let uniform = &dataset.channels[0];
+    assert_eq!(uniform.name, "Drehzahl");
+    assert_eq!(uniform.values, [f64::from(marker_sample) * 2.0 - 1.0, 5.0]);
+    assert_eq!(uniform.x, XAxis::Uniform { dx: 0.00025, x0: 0.001 });
+    let xy = &dataset.channels[1];
+    assert_eq!(xy.name, "Kennlinie");
+    assert_eq!(xy.values, [7.0, -5.0]);
+    assert_eq!(xy.x, XAxis::Explicit(vec![2.0, 1.0]));
+    assert_eq!(xy.x_unit, "A");
+    assert!(!xy.x_is_time);
+    assert_eq!(reports[1].samples, 2);
+    let spans = imc3::inspect_blocks(&bytes).unwrap();
+    assert_eq!(spans.iter().filter(|(key, _, _)| key == "CC1").count(), 2);
+    assert!(spans.iter().any(|(key, offset, length)| key == "RN1" && offset + length == raw_end));
+
+    let mut wrong_offset = bytes;
+    let end = wrong_offset.len();
+    wrong_offset[end - 24] ^= 1;
+    assert!(imc3::read_bytes(&wrong_offset).is_err());
+}
+
+#[test]
+fn imc3_structured_missing_or_invalid_trigger_keeps_samples_and_different_triggers_warn() {
+    for (second_trigger, expected_time, expected_warning) in [
+        (0.0, None, None),
+        (-1.0, None, Some("invalid trigger ignored")),
+        (f64::INFINITY, None, Some("invalid trigger ignored")),
+        (2.5, Some("1980-01-01T00:00:02.500Z"), Some("different triggers")),
+    ] {
+        let mut bytes = structured_header(0);
+        bytes.extend(b"|RR1|RN1");
+        bytes.extend(2_f32.to_le_bytes());
+        bytes.extend(3_f32.to_le_bytes());
+        let raw_end = bytes.len();
+        bytes.extend(b"|RE1");
+        structured_counts(&mut bytes, 2);
+        channel_descriptor(&mut bytes, 7, "A", 7, Some((4, 1.25)), None);
+        channel_descriptor(&mut bytes, 2, "B", 7, Some((4, second_trigger)), None);
+        structured_footer(&mut bytes, raw_end);
+
+        let (dataset, _) = imc3::read_bytes(&bytes).unwrap();
+        assert_eq!(dataset.trigger_time, None);
+        assert_eq!(dataset.channels[0].metadata.trigger_time.as_deref(), Some("1980-01-01T00:00:01.250Z"));
+        assert_eq!(dataset.channels[1].metadata.trigger_time.as_deref(), expected_time);
+        assert_eq!(dataset.channels[1].values, [5.0]);
+        let warnings = &dataset.metadata.import_warnings;
+        if let Some(expected_warning) = expected_warning {
+            assert_eq!(warnings.len(), 1);
+            assert!(warnings[0].contains(expected_warning));
+            assert_eq!(dataset.notes, *warnings);
+        } else {
+            assert!(warnings.is_empty());
+        }
+    }
+}
+
+#[test]
+fn imc3_structured_explicit_time_requires_strict_order() {
+    for (last_time, accepted) in [(6_f64, true), (4.0, false), (2.0, false)] {
+        let mut bytes = structured_header(0);
+        bytes.extend(b"|RR1|RN1");
+        bytes.extend(4_i16.to_le_bytes());
+        bytes.extend((-2_i16).to_le_bytes());
+        bytes.extend(4_f64.to_le_bytes());
+        bytes.extend(last_time.to_le_bytes());
+        let raw_end = bytes.len();
+        bytes.extend(b"|RE1");
+        structured_counts(&mut bytes, 1);
+        channel_descriptor(&mut bytes, 2, "Zeit", 4, Some((20, 1.25)), Some("s"));
+        structured_footer(&mut bytes, raw_end);
+
+        let result = imc3::read_bytes(&bytes);
+        if accepted {
+            let (dataset, _) = result.unwrap();
+            assert_eq!(dataset.channels[0].x, XAxis::Explicit(vec![2.0, 3.0]));
+            assert!(dataset.channels[0].x_is_time);
+            let file = TempHdf5::with_extension("raw");
+            std::fs::write(&file.0, &bytes).unwrap();
+            let (selected, _) = imc3::read_selected_file(&file.0, &["Zeit".into()], Some((2.75, 3.0))).unwrap();
+            assert_eq!(selected.channels[0].x, XAxis::Explicit(vec![3.0]));
+            assert_eq!(selected.channels[0].values, [-5.0]);
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("explicit time coordinates must be strictly increasing")
+            );
+        }
+    }
+}
+
+#[test]
+fn imc3_structured_stream_resolves_channel_ids_and_split_samples() {
+    let mut bytes = structured_header(2);
+    structured_counts(&mut bytes, 2);
+    channel_descriptor(&mut bytes, 3, "A", 4, None, None);
+    channel_descriptor(&mut bytes, 1, "B", 7, None, None);
+    bytes.extend(b"|RR1|RC5");
+    for field in [2_u32, 1, 4, 3, 1] {
+        bytes.extend(field.to_le_bytes());
+    }
+    bytes.extend(2_f32.to_le_bytes());
+    bytes.push(0x2c);
+    bytes.extend(b"|RC5");
+    for field in [1_u32, 3, 1] {
+        bytes.extend(field.to_le_bytes());
+    }
+    bytes.push(0x01); // Signed int16 sample 300; the RC5 boundary splits its bytes.
+    let raw_end = bytes.len();
+    bytes.extend(b"|RE1|CS1");
+    bytes.extend([0; 12]);
+    for payload_len in [2_u64, 4] {
+        bytes.extend(payload_len.to_le_bytes());
+        bytes.extend([0; 24]); // Chunk statistics and empty envelope data.
+        bytes.extend(1_u32.to_le_bytes()); // One trigger, not a multi-event channel.
+        bytes.extend(0_u32.to_le_bytes());
+    }
+    structured_footer(&mut bytes, raw_end);
+    let (dataset, _) = imc3::read_bytes(&bytes).unwrap();
+    assert_eq!(dataset.channels[0].name, "A");
+    assert_eq!(dataset.channels[0].values, [599.0]);
+    assert_eq!(dataset.channels[1].name, "B");
+    assert_eq!(dataset.channels[1].values, [3.0]);
+
+    let file = TempHdf5::with_extension("raw");
+    std::fs::write(&file.0, &bytes).unwrap();
+    let preview = imc3::preview_file(&file.0).unwrap();
+    assert_eq!(preview[0].samples, 1);
+    let (selected, _) = imc3::read_selected_file(&file.0, &["A".into()], Some((0.001, 0.001))).unwrap();
+    assert_eq!(selected.channels[0].values, [599.0]);
+    assert_eq!(selected.channels.len(), 1);
+
+    let first_chunk = imc3::inspect_blocks(&bytes).unwrap().into_iter().find(|(name, _, _)| name == "RC5").unwrap().1;
+    bytes[first_chunk + 8] = 9;
+    assert!(imc3::read_bytes(&bytes).unwrap_err().to_string().contains("unknown channel 9"));
+}
+
+#[test]
+fn imc3_metadata_preview_and_window_do_not_decode_unselected_channels() {
+    let mut bytes = structured_header(0);
+    bytes.extend(b"|RR1|RN1");
+    for sample in [1_f32, 2.0, 3.0, 4.0] {
+        bytes.extend(sample.to_le_bytes());
+    }
+    bytes.extend(4_i16.to_le_bytes());
+    bytes.extend(f64::NAN.to_le_bytes());
+    let raw_end = bytes.len();
+    bytes.extend(b"|RE1");
+    structured_counts(&mut bytes, 2);
+    channel_descriptor(&mut bytes, 7, "Signal", 7, Some((16, 1.25)), None);
+    channel_descriptor(&mut bytes, 2, "Signal", 4, Some((10, 1.25)), Some("s"));
+    structured_footer(&mut bytes, raw_end);
+    let file = TempHdf5::with_extension("raw");
+    std::fs::write(&file.0, &bytes).unwrap();
+
+    let preview = imc3::preview_file(&file.0).unwrap();
+    assert_eq!(preview[0].name, "Signal");
+    assert_eq!(preview[0].samples, 4);
+    assert_eq!(preview[0].sample_rate_hz, Some(4000.0));
+    assert_eq!(preview[0].x_start, Some(0.001));
+    assert_eq!(preview[1].name, "Signal (2)");
+    assert_eq!(preview[1].x_start, None);
+    assert_eq!(preview[1].samples, 1);
+    assert!(imc3::read_bytes(&bytes).unwrap_err().to_string().contains("non-finite"));
+    assert!(imc3::read_selected_file(&file.0, &["Signal (2)".into()], None).is_err());
+    assert!(imc3::read_selected_file(&file.0, &["Unknown".into()], None).is_err());
+    assert!(imc3::read_selected_file(&file.0, &["Signal".into()], Some((2.0, 3.0))).is_err());
+
+    let (selected, reports) = imc3::read_selected_file(&file.0, &["Signal".into()], Some((0.00125, 0.0015))).unwrap();
+    assert_eq!(selected.source, file.0);
+    assert_eq!(selected.channels.len(), 1);
+    assert_eq!(selected.channels[0].values, [3.0, 5.0]);
+    assert_eq!(selected.channels[0].x, XAxis::Uniform { dx: 0.00025, x0: 0.00125 });
+    assert_eq!(selected.channels[0].metadata.properties["imc3_source_first_sample"], "1");
+    assert_eq!(selected.metadata.properties["imc3_selected_channels"], "[\"Signal\"]");
+    assert!(selected.metadata.import_warnings[0].contains("not the complete recording"));
+    assert_eq!(reports[0].samples, 2);
+
+    let listing = std::process::Command::new(env!("CARGO_BIN_EXE_imc-info"))
+        .arg(&file.0)
+        .args(["--preview", "--json"])
+        .output()
+        .unwrap();
+    assert!(listing.status.success(), "{}", String::from_utf8_lossy(&listing.stderr));
+    let listing: serde_json::Value = serde_json::from_slice(&listing.stdout).unwrap();
+    assert_eq!(listing["channels"][1]["name"], "Signal (2)");
+    let converted = std::process::Command::new(env!("CARGO_BIN_EXE_imc_convert"))
+        .arg(&file.0)
+        .args(["--channel", "Signal", "--time-window", "0.00125", "0.0015", "--list"])
+        .output()
+        .unwrap();
+    assert!(converted.status.success(), "{}", String::from_utf8_lossy(&converted.stderr));
+    let converted: serde_json::Value = serde_json::from_slice(&converted.stdout).unwrap();
+    assert_eq!(converted[0]["channels"].as_array().unwrap().len(), 1);
+    assert_eq!(converted[0]["channels"][0]["samples"], 2);
+}
+
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 struct TempHdf5(PathBuf);
 impl TempHdf5 {
     fn new() -> Self {
+        Self::with_extension("h5")
+    }
+
+    fn with_extension(extension: &str) -> Self {
         Self(std::env::temp_dir().join(format!(
-            "scientific-suite-hdf5-test-{}-{}.h5",
+            "scientific-suite-imc3-hdf5-test-{}-{}.{extension}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         )))

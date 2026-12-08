@@ -8,8 +8,9 @@ Varianten eines Herstellerformats.
 | Format | Import | Export | Umfang und Grenzen |
 |---|---|---|---|
 | IMC2/FAMOS RAW/DAT | ja | ja | Integer 8/16/32/48/64 Bit, float32/64, digitale 16-Bit-Wörter, Bitkanäle, Little-/Big-Endian beim Lesen; Skalierung, Codepage, Ringpuffer, verschachtelte Daten, Mehrkanalfelder, gemeinsame X-Achsen und XY; komplexe Felder 4/5/6 mit zweiter Komponente; Gruppen, Texte, Einzelwerte und Kanaltrigger |
-| IMC3 RAW/DAT | begrenzt | nein | Verifiziertes Layout `|imc3,1;`, ein Kanal, CM1-Typ 7 (Little-Endian float32), RC5 mit expliziter Nutzdatenlänge oder abschließender RN1-Block; X/Y/Z-Metadaten und Skalierung. Unbekannte Typen, mehrdeutige Blöcke und Mehrkanaldateien werden abgewiesen. |
+| IMC3 RAW/DAT | begrenzt | nein | Strukturierte, unkomprimierte RN1-Bündel (Mehrkanal und explizites XY) und indexierte RC5-Messungen (numerische Kanäle); CM1-Kalibrierung, Kanal-/Gruppen-/Textmetadaten und Trigger. Das bisherige Einkanal-Float32-Layout bleibt unterstützt. |
 | CSV/TSV/TXT/ASC | ja | CSV/TSV/TXT | Wählbare Zeitspalte/-einheit beim Import; getrennte X/Y-Spalten je Kanal beim Export; frei wählbares Trennzeichen, korrektes Quoting, optionale absolute UTC-Zeitstempel. Zahlenexport mit Dezimalpunkt. |
+| WAV | ja | nein | Unkomprimiertes Little-Endian RIFF/WAVE: Integer-PCM 8/16/24/32 Bit, IEEE-Float 32/64 Bit und entsprechende Extensible-Varianten. Amplituden relativ zur digitalen Vollaussteuerung, keine physikalische Kalibrierung. |
 | Excel XLSX/XLSM/XLS/XLSB, ODS | ja | XLSX | Bestehender Tabellenimport; beim Export Messdaten oder Berichte, ohne Office-Laufzeit |
 | JSON | ja | ja | Suite-Datensatzschema mit Metadaten, komplexer zweiter Komponente und exakten 64-Bit-ADC-Werten. NaN als `null`, ±Unendlich als explizite Zeichenfolge. Metadatenliste ohne Messwerte über CLI. |
 | HDF5 | ja | ja | Komprimiertes Suite-Schema, Hartwich-Konverterlayout und klar definierte `/channels/name/value`-Gruppen; beliebige HDF5-Hierarchien und multidimensionale Arrays werden nicht als Messkanäle geraten. |
@@ -19,8 +20,10 @@ Varianten eines Herstellerformats.
 ## Bewusste Grenzen
 
 - IMC2-Datentypen 9 (Transitional Recording) und 10 (ASCII-Timestamps) sind mangels
-  verifiziertem Binärlayout nicht implementiert. Die drei Referenzen bieten dafür
-  ebenfalls keine allgemein verwendbare Dekodierung.
+  verifiziertem Binärlayout in der Suite nicht implementiert. Die TSA-Beispiele
+  im neueren IMCtermite-Fork sind keine allgemeine Unterstützung aller Varianten.
+- Kompression, Ereignis-/TSA-Kanäle, Bitkanäle und Hüllkurvenblöcke werden bei
+  strukturiertem IMC3 nicht dekodiert. Z-Achsenangaben sind Metadaten.
 - BUS-Extraktionsregeln und proprietäre Ereignisreferenzen werden als Zusatzdaten
   erhalten und mit Hinweis versehen; es erfolgt keine vollständige BUS-/CAN-Dekodierung.
 - Puffersegmente einschließlich Zeitlücken werden erhalten. CZ-/Ereignismetadaten
@@ -68,8 +71,44 @@ imc_convert a.raw b.dat --combine --format parquet --output ausgabe/
 imc_convert messung.raw --per-channel --delimiter ';' --format csv --output ausgabe/
 imc_convert messung.raw --absolute-time --format csv --output ausgabe/
 imc_convert messung.raw --list
+imc_convert messungen/ --recursive --check --status-json
+imc-info messung.raw --keys --values 5 --json --strict
 ```
 
 Vorhandene Ausgaben werden nur mit `--overwrite` ersetzt. Quelldateien dürfen nie
 als Ziel verwendet werden. Unter Linux installiert das Paket zusätzlich den
 Aufrufnamen `imc-convert`.
+
+Ohne `--combine` wird jeweils nur eine Eingabedatei verarbeitet. `--list` gibt
+keine Samples aus, liest die Dateien aber weiterhin mit dem normalen Importer.
+`--check` prüft Import und Struktur, keine fachlichen Prüfstands-Grenzwerte.
+`--status-json` dokumentiert pro Eingabe das Importergebnis und pro Ausgabedatei
+den Exportstatus. Bei Einzelkonvertierung bleiben Teilerfolge erhalten.
+Bei `--combine` wird nichts geschrieben oder überschrieben, wenn eine
+Eingabedatei fehlschlägt. Ein Fehler ergibt einen Exitcode ungleich null.
+
+`imc-info --json` liefert eine versionierte Diagnose auch bei Importfehlern.
+Mit `--keys` werden Blockkennungen und Bytepositionen ausgegeben, mit
+`--values N` bis zu N X/Y-Paare pro Kanal. `--strict` behandelt
+Importhinweise für automatisierte Prüfungen als Warnstatus mit Exitcode 2;
+Datei- und Importfehler ergeben Exitcode 1.
+
+Abgeleitete Kanäle enthalten Operation, Eingangskanalnamen, relevante
+Parameter und Suite-Version als strukturierte Herkunftsinformation.
+JSON, HDF5 und Parquet erhalten diese Daten; in der Oberfläche können
+die Metadaten ohne Messwert-Arrays als JSON kopiert werden.
+
+## Selektiver IMC3-Import
+
+Für strukturierte RN1- und RC5-Dateien liest `imc-info FILE --preview --json`
+den Kanalindex, nicht die Samplearrays. `imc_convert --channel NAME` wählt
+einen exakten Anzeigenamen aus und kann wiederholt werden. `--time-window A B`
+begrenzt Zeitkanäle auf das inklusive Intervall in Sekunden, ohne zu
+interpolieren oder die X-Achse auf null zu verschieben. Bei expliziten Zeitachsen
+werden die X-Werte zur Validierung gelesen, bei gleichmäßigem Raster wird der
+gewählte Bereich direkt adressiert. Zeitlich beschnittene Ausgaben dokumentieren
+den Ausschnitt und tragen eine Importwarnung für nachgelagerte Prüfungen.
+
+`imc-info FILE --quality --json` untersucht dagegen die eingelesenen Samples,
+Trigger und bekannten Segmentgrenzen. Es macht keine Aussage zur
+Synchronisation der Uhren verschiedener Geräte.

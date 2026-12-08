@@ -21,6 +21,12 @@ pub struct App {
     pub textures: Textures,
     pub ctx: egui::Context,
     show_log: bool,
+    acceptance: super::acceptance::AcceptanceDialog,
+    preview: super::preview::PreviewDialog,
+    import_selection: Option<super::selective_import::ImportDialog>,
+    requested_imc3_preview: Option<PathBuf>,
+    #[cfg(windows)]
+    studio: super::studio::StudioDialog,
     pub(super) showcase: Option<super::showcase::Showcase>,
 }
 
@@ -50,6 +56,12 @@ impl App {
             textures: Textures::default(),
             ctx,
             show_log: false,
+            acceptance: Default::default(),
+            preview: Default::default(),
+            import_selection: None,
+            requested_imc3_preview: None,
+            #[cfg(windows)]
+            studio: Default::default(),
             showcase: super::showcase::Showcase::from_env(),
         }
     }
@@ -69,13 +81,14 @@ impl App {
             .add_filter(
                 tr!("Alle unterstützten", "All supported files"),
                 &[
-                    "raw", "dat", "csv", "txt", "tsv", "asc", "xlsx", "xlsm", "xls", "xlsb", "ods", "json", "h5", "hdf5", "hdf", "parquet",
+                    "raw", "dat", "csv", "txt", "tsv", "asc", "xlsx", "xlsm", "xls", "xlsb", "ods", "json", "h5", "hdf5", "hdf", "parquet", "wav",
                 ],
             )
             .add_filter("imc RAW / FAMOS / IMC3", &["raw", "dat"])
             .add_filter("HDF5 / JSON / Parquet", &["h5", "hdf5", "hdf", "json", "parquet"])
             .add_filter("Text/CSV", &["csv", "txt", "tsv", "asc"])
             .add_filter("Excel", &["xlsx", "xlsm", "xls", "xlsb", "ods"])
+            .add_filter("WAV", &["wav"])
             .pick_files()
         {
             for p in paths {
@@ -136,6 +149,35 @@ impl App {
         }
     }
 
+    fn preview_imc3(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title(tr!("Strukturierte IMC3-Aufnahme auswählen", "Select a structured IMC3 recording"))
+            .add_filter("IMC3 RAW / DAT", &["raw", "dat"])
+            .pick_file()
+        else {
+            return;
+        };
+        self.requested_imc3_preview = Some(path.clone());
+        self.import_selection = None;
+        self.spawn(tr!("IMC3-Kanalindex lesen", "Reading IMC3 channel index"), move || {
+            let rows = io::imc3::preview_file(&path)?;
+            Ok(Output::Imc3Preview(path, rows))
+        });
+    }
+
+    fn import_imc3_selection(&mut self, choice: super::selective_import::ImportSelection) {
+        self.spawn(tr!("IMC3-Auswahl laden", "Loading IMC3 selection"), move || {
+            let (ds, reports) = io::imc3::read_selected_file(&choice.path, &choice.names, choice.time_window_s)?;
+            Ok(Output::Loaded(Box::new(LoadedData {
+                ds: Arc::new(ds),
+                revision: Arc::new(()),
+                reports,
+                table: None,
+                table_cfg: Default::default(),
+            })))
+        });
+    }
+
     fn handle_finished(&mut self) {
         for f in self.worker.poll() {
             let took = if f.seconds >= 0.5 {
@@ -144,6 +186,12 @@ impl App {
                 String::new()
             };
             match f.result {
+                Ok(Output::Imc3Preview(path, rows)) => {
+                    if self.requested_imc3_preview.as_ref() == Some(&path) {
+                        self.requested_imc3_preview = None;
+                        self.import_selection = Some(super::selective_import::ImportDialog::new(path, rows));
+                    }
+                }
                 Ok(Output::Results(r)) => {
                     let n = r.len();
                     self.state.set_results(r);
@@ -211,9 +259,18 @@ impl App {
                     }
                 }
                 Ok(Output::Exported(p)) => {
+                    self.acceptance.finished_export(&f.title, &p);
                     self.state.log(LogLevel::Info, tr_fmt!("Gespeichert{took}: {}", "Saved{took}: {}", p.display()));
                 }
-                Err(e) => self.state.log(LogLevel::Error, format!("{}: {e:#}", f.title)),
+                Ok(Output::TestEvaluated(report)) => {
+                    self.acceptance.finished_evaluation(report);
+                    self.state.log(LogLevel::Info, tr_fmt!("{} fertig{took}", "{} finished{took}", f.title));
+                }
+                Err(e) => {
+                    let error = format!("{}: {e:#}", f.title);
+                    self.acceptance.failed(&f.title, &error);
+                    self.state.log(LogLevel::Error, error);
+                }
             }
         }
     }
@@ -226,6 +283,23 @@ impl App {
                 self.open_dialog();
             }
             ui.menu_button(tr!("Datei", "File"), |ui| {
+                if ui.button(tr!("Prüfprofile …", "Test profiles …")).clicked() {
+                    self.acceptance.open = true;
+                    ui.close();
+                }
+                if ui.button(tr!("Lokale Messdatenvorschau …", "Local measurement preview …")).clicked() {
+                    self.preview.open = true;
+                    ui.close();
+                }
+                if ui.button(tr!("IMC3 selektiv öffnen …", "Open selected IMC3 channels …")).clicked() {
+                    self.preview_imc3();
+                    ui.close();
+                }
+                #[cfg(windows)]
+                if ui.button(tr!("imc STUDIO-Experiment starten …", "Launch imc STUDIO experiment …")).clicked() {
+                    self.studio.open = true;
+                    ui.close();
+                }
                 if ui.button(tr!("Beispielmessung", "Sample measurement")).clicked() {
                     self.load_demo();
                     ui.close();
@@ -537,6 +611,20 @@ impl eframe::App for App {
             ui.separator();
             tabs::show(ui, self);
         });
+
+        #[cfg(windows)]
+        self.studio.show(ui.ctx());
+        self.acceptance.show(ui.ctx(), &mut self.worker);
+        self.preview.show(ui.ctx());
+        if let Some(dialog) = &mut self.import_selection {
+            let (open, selection) = dialog.show(ui.ctx());
+            if !open {
+                self.import_selection = None;
+            }
+            if let Some(selection) = selection {
+                self.import_imc3_selection(selection);
+            }
+        }
 
         // Hinweis beim Ziehen von Dateien über das Fenster
         if ui.ctx().input(|i| !i.raw.hovered_files.is_empty()) {

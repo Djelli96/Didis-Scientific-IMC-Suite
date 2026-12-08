@@ -311,6 +311,241 @@ pub enum SpeedSource<'a> {
     },
 }
 
+// Two passes of the Butterworth suppress frequencies at the slowest angle-grid
+// Nyquist limit, without shifting the phase seen by the tachometer.
+const TRACK_FILTER_ORDER: usize = 8;
+const TRACK_CUTOFF_FRACTION: f64 = 0.75;
+const TRACK_PASSBAND_FRACTION: f64 = 0.8;
+
+struct TrackedSweep {
+    samples: Vec<f64>,
+    edges: Vec<f64>,
+    pulses_per_rev: f64,
+    samples_per_rev: usize,
+    fs: f64,
+    mean_rpm: f64,
+    min_rpm: f64,
+    max_rpm: f64,
+    cutoff_hz: Option<f64>,
+    reliable_order: f64,
+}
+
+impl TrackedSweep {
+    fn prepare(sig: &Signal, tacho: &[f64], pulses_per_rev: f64, level: Option<f64>, max_order: f64) -> Result<Self> {
+        ensure!(
+            pulses_per_rev.is_finite() && pulses_per_rev > 0.0,
+            tr!(
+                "Impulse pro Umdrehung müssen endlich und > 0 sein",
+                "Pulses per revolution must be finite and > 0"
+            )
+        );
+        let n = tacho.len().min(sig.values.len());
+        let values = &sig.values[..n];
+        let tacho = &tacho[..n];
+        ensure!(
+            values.iter().chain(tacho).all(|value| value.is_finite()),
+            tr!(
+                "Tacho und Schwingung dürfen keine ungültigen Werte enthalten",
+                "Tachometer and vibration inputs must contain only finite samples"
+            )
+        );
+        let (lo, hi) = dsp::min_max(tacho);
+        ensure!(hi > lo, tr!("Tachokanal ist konstant", "The tachometer signal is constant"));
+        let threshold = level.unwrap_or(lo * 0.5 + hi * 0.5);
+        let span = hi - lo;
+        ensure!(
+            threshold.is_finite() && span.is_finite() && lo < threshold && threshold <= hi,
+            tr!("Ungültige Tacheschwelle oder Signalspanne", "Invalid tachometer threshold or signal span")
+        );
+        let edges = events::rising_edges(tacho, threshold, 0.1 * span);
+        ensure!(
+            edges.len() >= 4,
+            tr_fmt!(
+                "Zu wenige Tachoimpulse ({}) – Schwelle prüfen",
+                "Too few tachometer pulses ({}) – check the threshold",
+                edges.len()
+            )
+        );
+
+        let mut min_hz = f64::INFINITY;
+        let mut max_hz = 0.0_f64;
+        for pair in edges.windows(2) {
+            let hz = sig.fs / (pair[1] - pair[0]) / pulses_per_rev;
+            ensure!(
+                hz.is_finite() && hz > 0.0,
+                tr!("Ungültiger Abstand zwischen Tachoimpulsen", "Invalid interval between tachometer pulses")
+            );
+            min_hz = min_hz.min(hz);
+            max_hz = max_hz.max(hz);
+        }
+        let revolutions = (edges.len() - 1) as f64 / pulses_per_rev;
+        ensure!(
+            revolutions.is_finite() && revolutions >= 2.0,
+            tr!("Zu wenige Umdrehungen für eine Ordnungsanalyse", "Too few revolutions for order analysis")
+        );
+        let source_order = (sig.fs * 0.5) / max_hz;
+        // Keep the requested orders below the filter transition even at peak
+        // speed. Bound the total grid by the recorded time data (up to 2×)
+        // rather than oversampling unboundedly.
+        let wanted = max_order.min(source_order);
+        let cutoff_needed = wanted * max_hz / TRACK_PASSBAND_FRACTION;
+        let grid_needed = (cutoff_needed / min_hz) * (2.0 / TRACK_CUTOFF_FRACTION);
+        let grid_budget = (2.0 * n as f64 / revolutions).floor();
+        ensure!(
+            grid_budget >= 2.0,
+            tr!("Zu wenige Zeitwerte pro Umdrehung", "Too few recorded samples per revolution")
+        );
+        let samples_per_rev = (4.0 * wanted).max(grid_needed).ceil().clamp(16.0_f64.min(grid_budget), grid_budget) as usize;
+        let grid_nyquist_hz = (samples_per_rev as f64 * 0.5) * min_hz;
+        let cutoff_hz = (grid_nyquist_hz < sig.fs * 0.5).then_some(grid_nyquist_hz * TRACK_CUTOFF_FRACTION);
+        let passband_order = cutoff_hz.map_or(source_order, |fc| TRACK_PASSBAND_FRACTION * fc / max_hz);
+        let reliable_order = source_order.min(passband_order).min(samples_per_rev as f64 * 0.5);
+        let filtered = cutoff_hz.map(|fc| filter::lowpass(values, sig.fs, fc, TRACK_FILTER_ORDER)).transpose()?;
+        let values = filtered.as_deref().unwrap_or(values);
+
+        let duration = (edges[edges.len() - 1] - edges[0]) / sig.fs;
+        let count = (revolutions * samples_per_rev as f64).floor() as usize;
+        let mut sweep = Self {
+            samples: Vec::new(),
+            edges,
+            pulses_per_rev,
+            samples_per_rev,
+            fs: sig.fs,
+            mean_rpm: 60.0 * revolutions / duration,
+            min_rpm: 60.0 * min_hz,
+            max_rpm: 60.0 * max_hz,
+            cutoff_hz,
+            reliable_order,
+        };
+        ensure!(
+            sweep.mean_rpm.is_finite() && sweep.max_rpm.is_finite(),
+            tr!(
+                "Tachodrehzahl außerhalb des darstellbaren Bereichs",
+                "Tachometer speed is outside the representable range"
+            )
+        );
+        sweep.samples.try_reserve_exact(count)?;
+        for j in 0..count {
+            let pos = sweep.time_index(j as f64 / samples_per_rev as f64);
+            let i = (pos.floor() as usize).min(n - 2);
+            let weight = pos - i as f64;
+            let value = values[i] * (1.0 - weight) + values[i + 1] * weight;
+            ensure!(
+                value.is_finite(),
+                tr!("Vorfilterung erzeugte einen ungültigen Wert", "Prefiltering produced a non-finite value")
+            );
+            sweep.samples.push(value);
+        }
+        Ok(sweep)
+    }
+
+    fn time_index(&self, revolutions: f64) -> f64 {
+        let last = self.edges.len() - 1;
+        let pulse = (revolutions * self.pulses_per_rev).min(last as f64);
+        let i = (pulse.floor() as usize).min(last - 1);
+        self.edges[i] + (pulse - i as f64) * (self.edges[i + 1] - self.edges[i])
+    }
+
+    fn add_speed_map(&self, out: &mut AnalysisOutput, unit: &str, max_order: f64) {
+        const REVS_PER_WINDOW: usize = 4;
+        const MAX_SPEED_BINS: usize = 24;
+        let window_len = REVS_PER_WINDOW * self.samples_per_rev;
+        let order_count = ((max_order * REVS_PER_WINDOW as f64).floor() as usize + 1).min(window_len / 2 + 1);
+        if self.samples.len() < window_len + window_len / 2 || order_count < 2 {
+            return;
+        }
+        let windows = 0..=self.samples.len() - window_len;
+        let rpm: Vec<_> = windows
+            .clone()
+            .step_by(window_len / 2)
+            .map(|start| {
+                let first = start as f64 / self.samples_per_rev as f64;
+                let last = first + REVS_PER_WINDOW as f64;
+                (REVS_PER_WINDOW as f64 / (self.time_index(last) - self.time_index(first))) * self.fs * 60.0
+            })
+            .collect();
+        let (min_rpm, max_rpm) = dsp::min_max(&rpm);
+        // No artificial speed map for a steady-speed capture or small
+        // tachometer quantisation jitter.
+        if !max_rpm.is_finite() || max_rpm - min_rpm <= 0.005 * max_rpm {
+            return;
+        }
+
+        let bins = rpm.len().min(MAX_SPEED_BINS);
+        let step = (max_rpm - min_rpm) / bins as f64;
+        let speed_centers: Vec<_> = (0..bins).map(|i| min_rpm + (i as f64 + 0.5) * step).collect();
+        let orders: Vec<_> = (0..order_count).map(|i| i as f64 / REVS_PER_WINDOW as f64).collect();
+        let mut counts = vec![0usize; bins];
+        let mut values = vec![vec![0.0; order_count]; bins];
+        let window = Window::Hann.coefficients(window_len);
+        let window_sum = window.iter().sum::<f64>();
+        let fft = rustfft::FftPlanner::new().plan_fft_forward(window_len);
+        let mut buffer = vec![dsp::fft::C64::default(); window_len];
+        let mut scratch = vec![dsp::fft::C64::default(); fft.get_inplace_scratch_len()];
+        for (start, rpm) in windows.step_by(window_len / 2).zip(rpm) {
+            let bin = (((rpm - min_rpm) / step) as usize).min(bins - 1);
+            let samples = &self.samples[start..start + window_len];
+            let mean = dsp::mean(samples);
+            for ((output, &sample), &weight) in buffer.iter_mut().zip(samples).zip(&window) {
+                *output = dsp::fft::C64::new((sample - mean) * weight, 0.0);
+            }
+            fft.process_with_scratch(&mut buffer, &mut scratch);
+            counts[bin] += 1;
+            for (k, (value, coefficient)) in values[bin].iter_mut().zip(&buffer).enumerate() {
+                let factor = if k == 0 || k == window_len / 2 { 1.0 } else { 2.0 };
+                let amplitude = factor * coefficient.norm() / window_sum;
+                *value += (amplitude - *value) / counts[bin] as f64;
+            }
+        }
+        let name = tr!("Ordnungskarte über Drehzahl", "Order map over rotational speed");
+        let mut table = Table::new(
+            tr!("Drehzahlklassen", "Speed bins"),
+            &[tr!("Klassenmitte [1/min]", "Bin center [rpm]"), tr!("Fenster", "Windows")],
+        );
+        for ((row, &count), &speed) in values.iter_mut().zip(&counts).zip(&speed_centers) {
+            if count == 0 {
+                row.fill(f64::NAN);
+            }
+            table.push(vec![speed.into(), count.into()]);
+        }
+        out.tables.push(table.with_note(tr!(
+            "Hann-Fenster über 4 Umdrehungen, 50 % Überlappung. Mittlere Drehzahl je Fenster, Amplituden je Klasse gemittelt. Leere Klassen bleiben leer.",
+            "Hann windows spanning 4 revolutions with 50% overlap. Mean speed per window, amplitudes averaged per bin. Unobserved bins remain empty."
+        )));
+        let mut speed_values = Vec::new();
+        let mut order_values = Vec::new();
+        let mut amplitudes = Vec::new();
+        for ((row, &count), &speed) in values.iter().zip(&counts).zip(&speed_centers) {
+            if count > 0 {
+                speed_values.extend(std::iter::repeat_n(speed, orders.len()));
+                order_values.extend_from_slice(&orders);
+                amplitudes.extend_from_slice(row);
+            }
+        }
+        let amplitude_label = format!("Amplitude [{unit}]");
+        out.data.push(DataBlock {
+            name: name.into(),
+            columns: vec![
+                (tr!("Drehzahl [1/min]", "Rotational speed [rpm]").into(), speed_values),
+                (tr!("Ordnung", "Order").into(), order_values),
+                (amplitude_label.clone(), amplitudes),
+            ],
+            chart: false,
+            log_y: false,
+        });
+        out.plots.push(PlotSpec::Heatmap {
+            title: name.into(),
+            x_label: tr!("Ordnung", "Order").into(),
+            y_label: tr!("Drehzahl [1/min]", "Rotational speed [rpm]").into(),
+            z_label: amplitude_label,
+            x: orders,
+            y: speed_centers,
+            z: values,
+            log_y: false,
+        });
+    }
+}
+
 /// Ordnungsspektrum. Bei Tacho: winkelsynchrones Resampling (Order Tracking), damit
 /// Ordnungslinien auch bei schwankender Drehzahl scharf bleiben.
 pub fn order_analysis(sig: &Signal, speed: SpeedSource, max_order: f64) -> Result<AnalysisOutput> {
@@ -322,8 +557,13 @@ pub fn order_analysis(sig: &Signal, speed: SpeedSource, max_order: f64) -> Resul
         max_order.is_finite() && max_order > 0.0,
         tr!("Maximale Ordnung muss endlich und > 0 sein", "Maximum order must be finite and > 0")
     );
+    ensure!(
+        sig.fs.is_finite() && sig.fs > 0.0,
+        tr!("Ungültige Abtastrate für die Ordnungsanalyse", "Invalid sample rate for order analysis")
+    );
     let u = sig.unit.as_str();
-    let (orders, amp, mean_rpm, method) = match speed {
+    let mut tracked = None;
+    let (orders, amp, mean_rpm, method, shown_order) = match speed {
         SpeedSource::Constant(rpm) => {
             ensure!(
                 rpm.is_finite() && rpm > 0.0,
@@ -341,70 +581,33 @@ pub fn order_analysis(sig: &Signal, speed: SpeedSource, max_order: f64) -> Resul
                     "constant speed (frequency / rotational frequency)"
                 )
                 .to_string(),
+                max_order.min((sig.fs * 0.5) / fr),
             )
         }
         SpeedSource::Tacho { values, pulses_per_rev, level } => {
-            ensure!(
-                pulses_per_rev.is_finite() && pulses_per_rev > 0.0,
-                tr!(
-                    "Impulse pro Umdrehung müssen endlich und > 0 sein",
-                    "Pulses per revolution must be finite and > 0"
-                )
-            );
-            let n = values.len().min(sig.values.len());
-            let (lo, hi) = dsp::min_max(&values[..n]);
-            ensure!(hi > lo, tr!("Tachokanal ist konstant", "The tachometer signal is constant"));
-            let lvl = level.unwrap_or((lo + hi) / 2.0);
-            let edges = events::rising_edges(&values[..n], lvl, 0.1 * (hi - lo));
-            ensure!(
-                edges.len() >= 4,
-                tr_fmt!(
-                    "Zu wenige Tachoimpulse ({}) – Schwelle prüfen",
-                    "Too few tachometer pulses ({}) – check the threshold",
-                    edges.len()
-                )
-            );
-            // Winkel (in Umdrehungen) an den Impulsen
-            let rev: Vec<f64> = (0..edges.len()).map(|k| k as f64 / pulses_per_rev).collect();
-            let spr = (4.0 * max_order).ceil().max(16.0) as usize; // Abtastpunkte je Umdrehung
-            let total_rev = rev[rev.len() - 1];
-            let m = (total_rev * spr as f64).floor() as usize;
-            ensure!(
-                m >= 2 * spr,
-                tr!("Zu wenige Umdrehungen für eine Ordnungsanalyse", "Too few revolutions for order analysis")
-            );
-            let mut resampled = Vec::with_capacity(m);
-            for j in 0..m {
-                let r = j as f64 / spr as f64;
-                let idx = dsp::interp(r, &rev, &edges); // gebrochener Abtastindex
-                let i0 = idx.floor() as usize;
-                let w = idx - i0 as f64;
-                let v = if i0 + 1 < n {
-                    sig.values[i0] * (1.0 - w) + sig.values[i0 + 1] * w
-                } else {
-                    sig.values[n - 1]
-                };
-                resampled.push(v);
-            }
-            let sp = frequency::spectrum(&resampled, spr as f64, Window::FlatTop, 0);
-            let dur = (edges[edges.len() - 1] - edges[0]) / sig.fs;
-            (
+            let sweep = TrackedSweep::prepare(sig, values, pulses_per_rev, level, max_order)?;
+            let spr = sweep.samples_per_rev;
+            let sp = frequency::spectrum(&sweep.samples, spr as f64, Window::FlatTop, 0);
+            let result = (
                 sp.freq,
                 sp.amp,
-                60.0 * total_rev / dur,
+                sweep.mean_rpm,
                 tr_fmt!(
                     "winkelsynchrones Resampling, {spr} Punkte/Umdrehung",
                     "angle-synchronous resampling, {spr} samples/revolution"
                 ),
-            )
+                max_order.min(sweep.reliable_order),
+            );
+            tracked = Some(sweep);
+            result
         }
     };
-    let keep = orders.iter().take_while(|o| **o <= max_order).count();
+    let keep = orders.iter().take_while(|o| **o <= shown_order).count();
     ensure!(
         keep >= 2,
         tr_fmt!(
-            "Keine positive Ordnung bis {max_order} auflösbar: Messsignal zu kurz oder maximale Ordnung zu klein",
-            "No positive order up to {max_order} can be resolved: the signal is too short or the maximum order too low"
+            "Keine positive Ordnung bis {shown_order} auflösbar: Aufnahmedauer oder nutzbares Frequenzband zu klein",
+            "No positive order up to {shown_order} can be resolved: the recording or usable frequency band is too short"
         )
     );
     let orders = orders[..keep].to_vec();
@@ -414,27 +617,53 @@ pub fn order_analysis(sig: &Signal, speed: SpeedSource, max_order: f64) -> Resul
         tr!("Ordnungsanalyse", "Order analysis"),
         sig.label(),
     );
-    out.tables.push(Table::key_values(
-        tr!("Ordnungsanalyse", "Order analysis"),
-        vec![
-            (tr!("Verfahren", "Method"), Value::Text(method), ""),
-            (tr!("Mittlere Drehzahl", "Mean rotational speed"), mean_rpm.into(), "1/min"),
+    let mut metrics = vec![
+        (tr!("Verfahren", "Method"), Value::Text(method), ""),
+        (tr!("Mittlere Drehzahl", "Mean rotational speed"), mean_rpm.into(), "1/min"),
+        (
+            tr!("Drehfrequenz (1. Ordnung)", "Rotational frequency (1st order)"),
+            (mean_rpm / 60.0).into(),
+            "Hz",
+        ),
+        (tr!("Ordnungsauflösung", "Order resolution"), (orders.get(1).copied().unwrap_or(0.0)).into(), ""),
+    ];
+    if let Some(sweep) = &tracked {
+        metrics.extend([
+            (tr!("Tacho: minimale Drehzahl", "Tachometer: minimum speed"), sweep.min_rpm.into(), "1/min"),
+            (tr!("Tacho: maximale Drehzahl", "Tachometer: maximum speed"), sweep.max_rpm.into(), "1/min"),
             (
-                tr!("Drehfrequenz (1. Ordnung)", "Rotational frequency (1st order)"),
-                (mean_rpm / 60.0).into(),
-                "Hz",
+                tr!("Anti-Aliasing-Tiefpass", "Anti-aliasing low-pass"),
+                sweep
+                    .cutoff_hz
+                    .map_or_else(|| tr!("nicht nötig", "not needed").into(), |fc| format!("{} Hz", fmt_num(fc)).into()),
+                "",
             ),
-            (tr!("Ordnungsauflösung", "Order resolution"), (orders.get(1).copied().unwrap_or(0.0)).into(), ""),
-        ],
-    ));
+        ]);
+        if sweep.cutoff_hz.is_some() {
+            out.summary.push(tr!(
+                "Nullphasiger Butterworth-Tiefpass vor der Winkelabtastung. Fester Grenzwert aus der niedrigsten Tachodrehzahl; die angezeigte Ordnung bleibt im Durchlassbereich auch bei der höchsten Drehzahl.",
+                "Zero-phase Butterworth before angle resampling. Fixed cutoff from the lowest tachometer speed; the displayed order band remains within the passband at the highest speed."
+            ).into());
+        }
+    }
+    if shown_order < max_order {
+        out.summary.push(tr_fmt!(
+            "Nutzbarer Bereich bis Ordnung {} begrenzt (ursprüngliches Zeitraster und Winkelabtastung).",
+            "Usable range limited to order {} (original time grid and angle resampling).",
+            fmt_num(shown_order)
+        ));
+    }
+    out.tables.push(Table::key_values(tr!("Ordnungsanalyse", "Order analysis"), metrics));
     let mut t = Table::new(
         tr!("Ordnungen", "Orders"),
         &[tr!("Ordnung", "Order"), tr!("Gefunden bei", "Detected at"), &format!("Amplitude [{u}]")],
     );
     let res = orders.get(1).copied().unwrap_or(1.0);
-    let mut targets: Vec<f64> = vec![0.5];
-    targets.extend((1..=max_order.floor() as usize).map(|k| k as f64));
+    let targets = std::iter::once(0.5).chain((1..=shown_order.floor() as usize).map(|k| k as f64));
     for o in targets {
+        if o > shown_order {
+            break;
+        }
         let tol = (0.03 * o).max(2.0 * res);
         if let Some((i, _)) = orders
             .iter()
@@ -460,7 +689,7 @@ pub fn order_analysis(sig: &Signal, speed: SpeedSource, max_order: f64) -> Resul
             format!("Amplitude [{u}]"),
             vec![Series::line(tr!("Ordnungsspektrum", "Order spectrum"), orders.clone(), amp.clone())],
         )
-        .with_vlines((1..=max_order.floor().min(10.0) as usize).map(|k| (k as f64, format!("{k}."))).collect()),
+        .with_vlines((1..=shown_order.floor().min(10.0) as usize).map(|k| (k as f64, format!("{k}."))).collect()),
     );
     out.data.push(DataBlock {
         name: tr!("Ordnungsspektrum", "Order spectrum").into(),
@@ -468,6 +697,9 @@ pub fn order_analysis(sig: &Signal, speed: SpeedSource, max_order: f64) -> Resul
         chart: true,
         log_y: false,
     });
+    if let Some(sweep) = tracked {
+        sweep.add_speed_map(&mut out, u, shown_order);
+    }
     Ok(out)
 }
 
@@ -615,5 +847,56 @@ mod tests {
         let row = t.rows.iter().find(|r| r[0] == Value::Num(2.0)).expect("Ordnung 2");
         let Value::Num(a) = row[2] else { panic!() };
         assert!((a - 1.0).abs() < 0.05, "Amplitude 2. Ordnung = {a}");
+        let PlotSpec::Heatmap { x, y, z, .. } = &out.plots[1] else {
+            panic!("missing speed map")
+        };
+        assert!(y.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(y.last().unwrap() - y[0] > 400.0);
+        let second_order = x.iter().position(|&order| order == 2.0).unwrap();
+        let populated: Vec<_> = z.iter().filter(|row| row[second_order].is_finite()).collect();
+        assert!(populated.len() > 5);
+        assert!(populated.iter().all(|row| (row[second_order] - 1.0).abs() < 0.05));
+    }
+
+    #[test]
+    fn tachometer_prefilter_suppresses_order_alias_before_angle_sampling() {
+        let fs = 4_000.0;
+        let period = 400;
+        let n = 20 * period;
+        let mut tacho = Vec::with_capacity(n);
+        let mut signal = Vec::with_capacity(n);
+        for i in 0..n {
+            let phase = i as f64 / period as f64;
+            tacho.push(if i % period < 20 { 5.0 } else { 0.0 });
+            // 14× aliases to 2× on a 16-sample/revolution grid. The high
+            // tone has ample original time samples, so filtering is required
+            // *before* reducing to the angle grid.
+            signal.push((2.0 * PI * 2.0 * phase).cos() + 2.0 * (2.0 * PI * 14.0 * phase).cos());
+        }
+        let sig = Signal {
+            name: "vibration".into(),
+            unit: "g".into(),
+            values: signal,
+            fs,
+            t0: 0.0,
+            processing: None,
+        };
+        let tracked = TrackedSweep::prepare(&sig, &tacho, 1.0, None, 2.0).unwrap();
+        assert_eq!(tracked.samples_per_rev, 16);
+        assert_eq!(tracked.cutoff_hz, Some(60.0));
+        let filtered = frequency::spectrum(&tracked.samples, 16.0, Window::FlatTop, 0);
+        let index = filtered.freq.iter().position(|&order| order == 2.0).unwrap();
+        assert!((filtered.amp[index] - 1.0).abs() < 0.02);
+
+        let unfiltered: Vec<_> = (0..tracked.samples.len())
+            .map(|index| {
+                let i = tracked.time_index(index as f64 / 16.0);
+                let a = i.floor() as usize;
+                let weight = i - a as f64;
+                sig.values[a] * (1.0 - weight) + sig.values[a + 1] * weight
+            })
+            .collect();
+        let unfiltered = frequency::spectrum(&unfiltered, 16.0, Window::FlatTop, 0);
+        assert!((unfiltered.amp[index] - 1.0).abs() > 1.0, "alias must be visible without filtering");
     }
 }

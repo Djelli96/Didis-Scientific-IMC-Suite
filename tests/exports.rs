@@ -316,3 +316,329 @@ fn cli_batch_filters_inputs_lists_metadata_and_protects_existing_files() {
     assert!(!overwrite.status.success());
     assert_eq!(std::fs::read(&input).unwrap(), original);
 }
+
+#[test]
+fn cli_batch_status_preserves_partial_success_and_checks_without_outputs() {
+    let temp = TempDir::new();
+    let broken = temp.0.join("a-broken.json");
+    let input = temp.0.join("b-good.json");
+    let output_dir = temp.0.join("out");
+    std::fs::write(&broken, b"not JSON").unwrap();
+
+    let mut original = dataset();
+    original.channels[0].name = "Current".into();
+    let mut second = channel();
+    second.name = "Speed".into();
+    second.values = vec![2.0];
+    second.x = XAxis::Explicit(vec![42.0]);
+    original.channels.push(second);
+    original.notes.push("source note".into());
+    export::write_dataset(&original, &input, &ExportOptions::default()).unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_imc_convert"));
+    command.args([&broken, &input]).arg("--output").arg(&output_dir).arg("--status-json");
+    let checked = command.arg("--check").output().unwrap();
+    assert!(!checked.status.success());
+    assert!(!output_dir.exists());
+    let report: serde_json::Value = serde_json::from_slice(&checked.stdout).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["mode"], "check");
+    assert_eq!(report["sources"][0]["status"], "failed");
+    assert_eq!(report["sources"][1]["status"], "ok");
+    assert_eq!(report["sources"][1]["notes"][0], "source note");
+    assert!(report["outputs"].as_array().unwrap().is_empty());
+
+    let converted = Command::new(env!("CARGO_BIN_EXE_imc_convert"))
+        .args([&broken, &input])
+        .arg("--output")
+        .arg(&output_dir)
+        .args(["--status-json", "--per-channel", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(!converted.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&converted.stdout).unwrap();
+    assert_eq!(report["mode"], "convert");
+    assert_eq!(report["sources"][0]["status"], "failed");
+    assert_eq!(report["outputs"].as_array().unwrap().len(), 2);
+    assert_eq!(report["outputs"][1]["status"], "ok");
+    let exported_path = report["outputs"][1]["path"].as_str().unwrap();
+    let exported = export::read_json(std::path::Path::new(exported_path)).unwrap();
+    assert_eq!(exported.channels.len(), 1);
+    assert_eq!(exported.channels[0].name, "Speed");
+    assert_eq!(exported.channels[0].x_at(0), 42.0);
+    assert_eq!(exported.channels[0].values, vec![2.0]);
+    assert_eq!(exported.trigger_time, original.trigger_time);
+    assert_eq!(exported.notes, original.notes);
+}
+
+#[test]
+fn incomplete_combine_does_not_create_or_overwrite_output() {
+    let temp = TempDir::new();
+    let broken = temp.0.join("broken.json");
+    let good = temp.0.join("good.json");
+    let output_dir = temp.0.join("output");
+    std::fs::write(&broken, "not JSON").unwrap();
+    export::write_dataset(&dataset(), &good, &ExportOptions::default()).unwrap();
+
+    let run = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_imc_convert"))
+            .args([&broken, &good])
+            .args(["--combine", "--overwrite", "--format", "json", "--status-json", "--output"])
+            .arg(&output_dir)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["sources"][0]["status"], "failed");
+        assert_eq!(report["sources"][1]["status"], "ok");
+        assert!(report["outputs"].as_array().unwrap().is_empty());
+        assert!(report["error"].as_str().unwrap().contains("no combined output"));
+    };
+    run();
+    assert!(!output_dir.exists());
+
+    std::fs::create_dir(&output_dir).unwrap();
+    let existing = output_dir.join("combined.json");
+    std::fs::write(&existing, "previous complete result").unwrap();
+    run();
+    assert_eq!(std::fs::read_to_string(existing).unwrap(), "previous complete result");
+}
+
+#[test]
+fn inspection_reports_values_and_block_offsets_and_fails_strict_on_warnings() {
+    let temp = TempDir::new();
+    let input = temp.0.join("pulse.raw");
+    let raw = raw_export::encode_dataset(&dataset()).unwrap();
+    std::fs::write(&input, &raw).unwrap();
+    let inspect = || {
+        Command::new(env!("CARGO_BIN_EXE_imc-info"))
+            .arg(&input)
+            .args(["--strict", "--json", "--keys", "--values", "1"])
+            .output()
+            .unwrap()
+    };
+    let output = inspect();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["status"], "ok");
+    assert_eq!(report["format"], "imc2");
+    assert_eq!(report["blocks"][0]["id"], "CF");
+    assert_eq!(report["blocks"][0]["byte_offset"], 0);
+    assert_eq!(report["channels"][0]["min"], -2.0);
+    assert_eq!(report["channels"][0]["max"], 27.5);
+    assert_eq!(report["channels"][0]["preview"][0][1], 1.0);
+
+    std::fs::write(&input, [raw.as_slice(), b"trailing bytes"].concat()).unwrap();
+    let output = inspect();
+    assert_eq!(output.status.code(), Some(2));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "warning");
+    assert_eq!(report["diagnostics"][0]["code"], "import_warning");
+
+    std::fs::write(&input, b"not a measurement").unwrap();
+    let output = inspect();
+    assert_eq!(output.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "error");
+    assert_eq!(report["diagnostics"][0]["code"], "unsupported_header");
+}
+
+#[test]
+fn derived_channel_provenance_round_trips_in_suite_exchange_formats() {
+    let temp = TempDir::new();
+    let mut ds = dataset();
+    ds.channels[0].name = "current".into();
+    let computed = scientific_suite::analysis::calculator::compute(&ds, "[current] * 2", "doubled", "A").unwrap();
+    let provenance = computed.metadata.derivation.clone().unwrap();
+    assert_eq!(provenance.inputs, ["current"]);
+    ds.channels.push(computed);
+    for extension in ["json", "h5", "parquet"] {
+        let output = temp.0.join(format!("derived.{extension}"));
+        export::write_dataset(&ds, &output, &ExportOptions::default()).unwrap();
+        let scientific_suite::io::Loaded::Dataset(restored, _) = scientific_suite::io::load(&output).unwrap() else {
+            panic!("expected a dataset in {extension}");
+        };
+        assert_eq!(restored.channels[1].metadata.derivation.as_ref(), Some(&provenance), "{extension}");
+    }
+}
+
+#[test]
+fn nonfinite_derivation_settings_round_trip_in_suite_exchange_formats() {
+    use scientific_suite::data::{Derivation, DerivationOperation};
+
+    let temp = TempDir::new();
+    let mut ds = dataset();
+    let mut velocity = channel();
+    velocity.name = "Velocity".into();
+    velocity.metadata.derivation = Some(Derivation::new(
+        vec![ds.channels[0].name.clone()],
+        DerivationOperation::Velocity {
+            lower_hz: f64::NAN,
+            upper_hz: f64::INFINITY,
+            sample_rate_hz: f64::NEG_INFINITY,
+        },
+    ));
+    let mut tachometer = channel();
+    tachometer.name = "RPM".into();
+    tachometer.metadata.derivation = Some(Derivation::new(
+        vec![ds.channels[0].name.clone()],
+        DerivationOperation::Tachometer {
+            pulses_per_revolution: f64::NEG_INFINITY,
+            sample_rate_hz: f64::NAN,
+        },
+    ));
+    ds.channels.extend([velocity, tachometer]);
+    let listing = export::metadata_json(&ds);
+    assert_eq!(listing["channels"][1]["derivation"]["upper_hz"], "Infinity");
+    assert_eq!(listing["channels"][2]["derivation"]["pulses_per_revolution"], "-Infinity");
+    assert!(listing["channels"][2]["derivation"]["sample_rate_hz"].is_null());
+
+    for extension in ["json", "h5", "parquet"] {
+        let output = temp.0.join(format!("nonfinite.{extension}"));
+        export::write_dataset(&ds, &output, &ExportOptions::default()).unwrap();
+        let scientific_suite::io::Loaded::Dataset(restored, _) = scientific_suite::io::load(&output).unwrap() else {
+            panic!("expected a dataset in {extension}");
+        };
+        for (original, restored) in ds.channels.iter().zip(restored.channels) {
+            assert_eq!(
+                serde_json::to_value(&original.metadata.derivation).unwrap(),
+                serde_json::to_value(&restored.metadata.derivation).unwrap(),
+                "{extension}",
+            );
+        }
+    }
+}
+#[test]
+fn acceptance_cli_distinguishes_limit_failure_from_an_unreliable_import() {
+    let temp = TempDir::new();
+    let input = temp.0.join("acceptance.raw");
+    let mut ds = dataset();
+    ds.channels[0].name = "Current".into();
+    let raw = raw_export::encode_dataset(&ds).unwrap();
+    let run = |limit: &str, accept_warnings: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_imc_test"));
+        command.arg(&input).args(["--channel", "Current", "--expect-unit", "A", "--peak-max", limit]);
+        if accept_warnings {
+            command.arg("--allow-import-warnings");
+        }
+        let output = command.output().unwrap();
+        let report: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|error| panic!("{error}: {}", String::from_utf8_lossy(&output.stderr)));
+        (output.status.code(), report)
+    };
+
+    std::fs::write(&input, &raw).unwrap();
+    let (exit, report) = run("30", false);
+    assert_eq!(exit, Some(0), "{report}");
+    assert_eq!(report["verdict"], "pass");
+    assert_eq!(report["measurement"]["signed_peak"], 27.5);
+    assert!(!report["import_notes"].as_array().unwrap().is_empty());
+    assert!(report["import_warnings"].as_array().unwrap().is_empty());
+    let (exit, report) = run("20", false);
+    assert_eq!(exit, Some(1), "{report}");
+    assert_eq!(report["verdict"], "fail");
+
+    std::fs::write(&input, [raw.as_slice(), b"trailing bytes"].concat()).unwrap();
+    let (exit, report) = run("30", false);
+    assert_eq!(exit, Some(2), "{report}");
+    assert_eq!(report["verdict"], "inconclusive");
+    assert!(!report["import_warnings"].as_array().unwrap().is_empty());
+    assert_eq!(run("30", true).0, Some(0));
+}
+
+#[test]
+fn profile_cli_and_studio_handoff_report_all_required_channels() {
+    let temp = TempDir::new();
+    let input = temp.0.join("trial.raw");
+    let profile = temp.0.join("test-profile.json");
+    let pdf = temp.0.join("test-report.pdf");
+    let mut ds = dataset();
+    ds.channels[0].name = "Current".into();
+    let mut voltage = ds.channels[0].clone();
+    voltage.name = "Supply".into();
+    voltage.unit = "V".into();
+    voltage.values = vec![24.0, 21.0, 24.0];
+    ds.channels.push(voltage);
+    raw_export::write_dataset(&ds, &input).unwrap();
+    std::fs::write(
+        &profile,
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": 1,
+            "name": "Inrush",
+            "revision": "1",
+            "channels": [
+                {"name": "Current", "unit": "A", "limits": {"peak_max": 30.0}},
+                {"name": "Supply", "unit": "V", "limits": {"voltage_min_v": 22.0}}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_imc_test"))
+            .arg(&input)
+            .arg("--profile")
+            .arg(&profile)
+            .arg("--pdf")
+            .arg(&pdf)
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert_eq!(output.status.code(), Some(1), "{}", String::from_utf8_lossy(&output.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["verdict"], "fail");
+    assert_eq!(report["profile"]["revision"], "1");
+    assert_eq!(report["channels"][0]["verdict"], "pass");
+    assert_eq!(report["channels"][1]["checks"][0]["metric"], "minimum_voltage");
+    assert_eq!(report["channels"][1]["checks"][0]["measured"], 21.0);
+    let original = std::fs::read(&pdf).unwrap();
+    assert!(original.starts_with(b"%PDF-"));
+    assert_eq!(run().status.code(), Some(3));
+    assert_eq!(std::fs::read(&pdf).unwrap(), original);
+
+    let runs = temp.0.join("runs");
+    let handoff = || {
+        Command::new(env!("CARGO_BIN_EXE_imc_finalize"))
+            .arg("--folder")
+            .arg(&temp.0)
+            .args(["--measurement", "trial.raw", "--run-id", "trial-001"])
+            .arg("--profile")
+            .arg(&profile)
+            .arg("--output")
+            .arg(&runs)
+            .output()
+            .unwrap()
+    };
+    let output = handoff();
+    assert_eq!(output.status.code(), Some(1), "{}", String::from_utf8_lossy(&output.stderr));
+    let first: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(first["state"], "finalized");
+    let published = runs.join("trial-001");
+    let recorded: serde_json::Value = serde_json::from_slice(&std::fs::read(published.join("report.json")).unwrap()).unwrap();
+    assert_eq!(recorded["verdict"], report["verdict"]);
+    assert_eq!(recorded["run"]["id"], "trial-001");
+    assert_eq!(recorded["run"]["recording_sha256"].as_str().unwrap().len(), 64);
+    assert!(std::fs::read(published.join("report.pdf")).unwrap().starts_with(b"%PDF-"));
+    let retry = handoff();
+    assert_eq!(retry.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&retry.stdout).unwrap()["state"],
+        "already_finalized"
+    );
+
+    let reference = temp.0.join("reference.json");
+    std::fs::write(&reference, serde_json::to_vec(&report).unwrap()).unwrap();
+    let comparison = Command::new(env!("CARGO_BIN_EXE_imc_compare_runs"))
+        .arg(&reference)
+        .arg(published.join("report.json"))
+        .output()
+        .unwrap();
+    assert!(comparison.status.success(), "{}", String::from_utf8_lossy(&comparison.stderr));
+    let comparison: serde_json::Value = serde_json::from_slice(&comparison.stdout).unwrap();
+    assert_eq!(comparison["reference"]["verdict"], "fail");
+    assert_eq!(comparison["candidates"][0]["verdict"], "fail");
+    assert_eq!(comparison["criteria"][0]["delta_summary"]["mean"], 0.0);
+    assert_eq!(comparison["criteria"][1]["delta_summary"]["maximum"], 0.0);
+}

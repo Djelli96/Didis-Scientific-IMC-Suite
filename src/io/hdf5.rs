@@ -147,6 +147,7 @@ pub fn write_dataset(dataset: &Dataset, path: &Path) -> Result<()> {
                 trigger_time: channel.metadata.trigger_time.clone(),
                 properties: channel.metadata.properties.clone(),
                 segments: channel.metadata.segments.clone(),
+                derivation: channel.metadata.derivation.clone(),
                 exact_integers: None,
                 complex: channel.metadata.complex.as_ref().map(|complex| ComplexComponent {
                     field_type: complex.field_type,
@@ -393,7 +394,7 @@ fn read_external(file: &File) -> Result<Dataset> {
                     TypeDescriptor::Integer(_) => Some(ExactIntegers::Signed(raw.read_raw::<i64>()?)),
                     TypeDescriptor::Unsigned(_) => Some(ExactIntegers::Unsigned(raw.read_raw::<u64>()?)),
                     TypeDescriptor::Float(_) => {
-                        ds.notes.push(format!(
+                        ds.warn_import(format!(
                             "HDF5 channel '{name}': physical values imported; auxiliary floating raw array is not retained separately."
                         ));
                         imported.metadata.exact_integers

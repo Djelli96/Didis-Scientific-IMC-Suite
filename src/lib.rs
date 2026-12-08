@@ -27,6 +27,8 @@ macro_rules! tr_fmt {
     };
 }
 
+pub mod acceptance;
+pub mod acceptance_report;
 pub mod analysis;
 pub mod data;
 pub mod demo;
@@ -35,6 +37,8 @@ pub mod gui;
 pub mod io;
 mod locale;
 pub mod report;
+pub mod studio;
+pub mod studio_preview;
 
 /// Name der Anwendung (Fenstertitel, Berichte, Dokumenteigenschaften).
 pub const APP_NAME: &str = "Didi's Scientific IMC Suite";

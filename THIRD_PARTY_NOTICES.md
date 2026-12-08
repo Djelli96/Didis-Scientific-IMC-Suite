@@ -8,6 +8,9 @@ herangezogen; es wurde keine vollständige Bibliothek in den Programmcode kopier
 - [RecordEvolution/IMCtermite](https://github.com/RecordEvolution/IMCtermite),
   Referenzstand `2eec5fae8e6a9389d2e466d3303b8f4a56d0ade2`, MIT-Lizenz;
   IMC2-Feldbelegung und Vergleichsmessungen.
+- [jgoedeke/IMCtermite](https://github.com/jgoedeke/IMCtermite),
+  Referenzstand `a5f3ae32433352d05aace1b14b6456eefd42a478`, MIT-Lizenz;
+  zusätzlicher Abgleich strukturierter IMC3-Kanalbeschreibungen, RN1/RC5 und XY.
 - [Apollo3zehn/ImcFamosFile](https://github.com/Apollo3zehn/ImcFamosFile), MIT-Lizenz;
   Komponenten-/Kanalzuordnung, Metadaten, komplexe Felder und RAW-Schreibmodell.
 - [Hartwich/FamosIMC3-Converter](https://github.com/Hartwich/FamosIMC3-Converter);

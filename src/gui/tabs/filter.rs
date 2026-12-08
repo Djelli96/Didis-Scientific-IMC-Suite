@@ -5,8 +5,8 @@ use eframe::egui;
 
 use super::{combo, int, log_err, num, primary, run_tip, section};
 use crate::analysis::uncertainty::{Distribution, TypeB};
-use crate::analysis::{anomaly, quality, uncertainty};
-use crate::data::Channel;
+use crate::analysis::{anomaly, quality, resampling, uncertainty};
+use crate::data::{Channel, Derivation, DerivationOperation};
 use crate::dsp::decimate_minmax;
 use crate::dsp::filter::{FilterKind, FilterSpec};
 use crate::gui::app::App;
@@ -94,6 +94,14 @@ pub fn filter_channel(ch: &Channel, fs: f64, spec: &FilterSpec) -> anyhow::Resul
         }
     }
     let desc = spec.describe();
+    let mut metadata = ch.metadata.for_derived_channel(true);
+    metadata.derivation = Some(Derivation::new(
+        vec![ch.name.clone()],
+        DerivationOperation::Filter {
+            spec: spec.clone(),
+            sample_rate_hz: fs,
+        },
+    ));
     let new = Channel {
         name: tr_fmt!("{} gefiltert", "{} filtered", ch.name),
         unit: ch.unit.clone(),
@@ -103,7 +111,7 @@ pub fn filter_channel(ch: &Channel, fs: f64, spec: &FilterSpec) -> anyhow::Resul
         x_is_time: ch.x_is_time,
         x_unit: ch.x_unit.clone(),
         source_x_unit: ch.source_x_unit.clone(),
-        metadata: ch.metadata.for_derived_channel(true),
+        metadata,
     };
     let mut out = AnalysisOutput::new(tr!("Signalaufbereitung", "Signal conditioning"), format!("Filter: {desc}"), ch.label());
     let u = ch.unit.as_str();
@@ -201,6 +209,28 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
             ),
         ) {
             filter_action(app);
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        section(ui, tr!("Zeitgitter", "Time grid"));
+        let parameters = &mut app.state.p;
+        ui.checkbox(
+            &mut parameters.resample_to_reference,
+            tr!("Raster des Zweitkanals", "Use secondary channel grid"),
+        );
+        if !parameters.resample_to_reference {
+            num(ui, tr!("Zielrate", "Target rate"), &mut parameters.resample_rate_hz, 1e-6..=1e9, 1.0, "Hz");
+        }
+        num(ui, tr!("Max. Stützstellenabstand", "Maximum sample interval"), &mut parameters.resample_max_gap_s, 0.0..=1e6, 0.001, "s");
+        if run_tip(
+            ui,
+            tr!("Neues Raster → neuer Kanal", "New time grid → new channel"),
+            tr!(
+                "Der Hauptkanal bleibt unverändert. Beim Heruntertakten werden regelmäßige Aufnahmeblöcke separat gefiltert. Ein Stützstellenabstand von 0 nutzt nur bekannte Segmentgrenzen und fehlende Werte.",
+                "The primary channel remains unchanged. Regular acquisition blocks are filtered separately when downsampling. An interval limit of 0 uses documented segment boundaries and missing values only."
+            ),
+        ) {
+            resampling_action(app);
         }
     });
     ui.horizontal_wrapped(|ui| {
@@ -339,6 +369,68 @@ fn filter_action(app: &mut App) {
             revision,
             channel,
             result: Some(result),
+        })
+    });
+}
+
+fn resampling_action(app: &mut App) {
+    let Some(data) = app.state.active_data() else { return };
+    let dataset = data.ds.clone();
+    let revision = data.revision.clone();
+    let primary = app.state.primary;
+    let secondary = app.state.p.resample_to_reference.then_some(app.state.secondary);
+    if secondary == Some(primary) {
+        log_err(
+            app,
+            anyhow::anyhow!(tr!("Bitte einen anderen Zweitkanal wählen", "Select a different secondary channel")),
+        );
+        return;
+    }
+    let settings = resampling::Settings {
+        rate_hz: app.state.p.resample_rate_hz,
+        max_gap_s: (app.state.p.resample_max_gap_s > 0.0).then_some(app.state.p.resample_max_gap_s),
+    };
+    app.spawn(tr!("Zeitgitter umrechnen", "Resampling time grid"), move || {
+        let Some(source) = dataset.channels.get(primary) else {
+            anyhow::bail!(tr!("Hauptkanal fehlt", "Primary channel not available"));
+        };
+        let reference = secondary
+            .map(|index| {
+                dataset
+                    .channels
+                    .get(index)
+                    .ok_or_else(|| anyhow::anyhow!(tr!("Zeitreferenz fehlt", "Reference time channel not available")))
+            })
+            .transpose()?;
+        let result = resampling::resample(source, settings, reference)?;
+        let mut report = AnalysisOutput::new(tr!("Zeitgitter", "Time grid"), tr!("Resampling", "Resampling"), source.label());
+        report.tables.push(Table::key_values(
+            tr!("Neuer Kanal", "Derived channel"),
+            vec![
+                (tr!("Abtastrate", "Sample rate"), result.channel.sample_rate().unwrap_or_default().into(), "Hz"),
+                (tr!("Stützstellen", "Grid points"), result.channel.len().into(), ""),
+                (tr!("Fehlende Werte", "Missing samples"), result.missing_samples.into(), ""),
+                (tr!("Zu kurze Filterblöcke", "Blocks too short to filter"), result.short_blocks.into(), ""),
+            ],
+        ));
+        if let Some(cutoff) = result.antialias_cutoff_hz {
+            report
+                .summary
+                .push(tr_fmt!("Anti-Aliasing-Tiefpass: {} Hz.", "Anti-aliasing low-pass: {} Hz.", fmt_num(cutoff)));
+        }
+        if result.assumed_shared_clock {
+            report.summary.push(
+                tr!(
+                    "Ohne Kanaltrigger wurde ein gemeinsamer relativer Zeitbezug angenommen. Keine Synchronisation nachgewiesen.",
+                    "Without recorded channel triggers, a shared relative clock was assumed. Synchronization is not verified."
+                )
+                .into(),
+            );
+        }
+        Ok(Output::NewChannel {
+            revision,
+            channel: result.channel,
+            result: Some(report),
         })
     });
 }

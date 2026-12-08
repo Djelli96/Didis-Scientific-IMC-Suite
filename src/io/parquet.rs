@@ -269,9 +269,7 @@ fn read_numeric_table(reader: SerializedFileReader<File>, path: &Path) -> Result
         ..Default::default()
     };
     if time_axis.is_none() {
-        dataset
-            .notes
-            .push("No declared time column: X is a sample index, not seconds. Set a sampling rate before frequency analysis.".into());
+        dataset.warn_import("No declared time column: X is a sample index, not seconds. Set a sampling rate before frequency analysis.".into());
     }
     for (i, column) in values.into_iter().enumerate() {
         if Some(i) == time_column {

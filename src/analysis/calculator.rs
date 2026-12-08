@@ -195,12 +195,16 @@ enum Val {
 struct Ctx<'a> {
     ds: &'a Dataset,
     base: Option<Channel>,
+    inputs: Vec<String>,
 }
 
 impl Ctx<'_> {
     fn channel(&mut self, name: &str) -> Result<Val> {
         let lname = name.to_lowercase();
         if let Some(ch) = self.ds.find(name).or_else(|| self.ds.find_loose(name)) {
+            if !self.inputs.contains(&ch.name) {
+                self.inputs.push(ch.name.clone());
+            }
             ensure!(!ch.is_empty(), "Channel '{}': no samples for calculation", ch.name);
             if let XAxis::Explicit(x) = &ch.x {
                 ensure!(
@@ -404,7 +408,11 @@ pub fn compute(ds: &Dataset, formula: &str, name: &str, unit: &str) -> Result<Ch
             p.p + 1
         )
     );
-    let mut ctx = Ctx { ds, base: None };
+    let mut ctx = Ctx {
+        ds,
+        base: None,
+        inputs: Vec::new(),
+    };
     let v = ctx.eval(&e)?;
     let base = ctx
         .base
@@ -428,6 +436,10 @@ pub fn compute(ds: &Dataset, formula: &str, name: &str, unit: &str) -> Result<Ch
         metadata: {
             let mut metadata = base.metadata.for_derived_channel(true);
             metadata.trigger_time = metadata.trigger_time.or_else(|| ds.trigger_time.clone());
+            metadata.derivation = Some(crate::data::Derivation::new(
+                ctx.inputs,
+                crate::data::DerivationOperation::Formula { expression: formula.into() },
+            ));
             metadata
         },
     })

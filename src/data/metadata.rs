@@ -11,6 +11,9 @@ pub struct DatasetMetadata {
     pub groups: BTreeMap<i64, GroupInfo>,
     pub texts: Vec<NamedText>,
     pub single_values: Vec<SingleValue>,
+    /// Recoverable import problems, separate from informational notes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub import_warnings: Vec<String>,
     /// Supplemental keys are preserved for inspection, not interpreted as samples.
     pub properties: BTreeMap<String, String>,
 }
@@ -49,6 +52,71 @@ pub struct ChannelMetadata {
     pub complex: Option<ComplexComponent>,
     /// Exact 64-bit ADC counts; physical analysis continues to use f64.
     pub exact_integers: Option<ExactIntegers>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub derivation: Option<Derivation>,
+}
+
+/// Describes how an output channel was produced. Inputs use their names in
+/// the source dataset; these are not globally unique identifiers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Derivation {
+    pub suite_version: String,
+    pub inputs: Vec<String>,
+    #[serde(flatten)]
+    pub operation: DerivationOperation,
+}
+
+impl Derivation {
+    pub fn new(inputs: Vec<String>, operation: DerivationOperation) -> Self {
+        Self {
+            suite_version: crate::APP_VERSION.into(),
+            inputs,
+            operation,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case")]
+pub enum DerivationOperation {
+    Filter {
+        spec: crate::dsp::filter::FilterSpec,
+        #[serde(with = "scalar")]
+        sample_rate_hz: f64,
+    },
+    Formula {
+        expression: String,
+    },
+    Velocity {
+        #[serde(with = "scalar")]
+        lower_hz: f64,
+        #[serde(with = "scalar")]
+        upper_hz: f64,
+        #[serde(with = "scalar")]
+        sample_rate_hz: f64,
+    },
+    Tachometer {
+        #[serde(with = "scalar")]
+        pulses_per_revolution: f64,
+        #[serde(with = "scalar")]
+        sample_rate_hz: f64,
+    },
+    Resample {
+        #[serde(with = "scalar")]
+        sample_rate_hz: f64,
+        max_gap_s: Option<f64>,
+        antialias_cutoff_hz: Option<f64>,
+        aligned_to_reference: bool,
+        assumed_shared_clock: bool,
+    },
+    Segment {
+        index: usize,
+        first_sample: usize,
+        samples: usize,
+    },
+    ComplexComponent {
+        field_type: i64,
+    },
 }
 
 impl ChannelMetadata {

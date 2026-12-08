@@ -2,9 +2,17 @@
 //! Schwingbreiten-Kollektiv, Rainflow-Matrix und lineare Schadensakkumulation (Miner).
 //! Typisch für Dehnungs- (DMS), Kraft-, Spannungs- oder Druckkanäle.
 
-use crate::report::{AnalysisOutput, DataBlock, PlotSpec, Series, SeriesStyle, Table, fmt_num};
+use anyhow::{Result, ensure};
 
-use super::Signal;
+use crate::{
+    data::Channel,
+    report::{AnalysisOutput, DataBlock, PlotSpec, Series, SeriesStyle, Table, fmt_num},
+};
+
+use super::{
+    Signal,
+    acquisition::{BoundaryKind, review_channel},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cycle {
@@ -46,9 +54,13 @@ pub fn turning_points(x: &[f64]) -> Vec<f64> {
 
 /// Rainflow-Zählung nach ASTM E1049-85, Abschnitt 5.4.4.
 pub fn rainflow(x: &[f64]) -> Vec<Cycle> {
+    count_reversals(turning_points(x))
+}
+
+fn count_reversals(points: impl IntoIterator<Item = f64>) -> Vec<Cycle> {
     let mut stack: Vec<f64> = Vec::new();
     let mut cycles = Vec::new();
-    for p in turning_points(x) {
+    for p in points {
         stack.push(p);
         while stack.len() >= 3 {
             let n = stack.len();
@@ -57,7 +69,7 @@ pub fn rainflow(x: &[f64]) -> Vec<Cycle> {
             if xr < yr {
                 break;
             }
-            let mean = (stack[n - 2] + stack[n - 3]) / 2.0;
+            let mean = stack[n - 2].midpoint(stack[n - 3]);
             if n == 3 {
                 // Y enthält den Startpunkt → Halbzyklus, Startpunkt verwerfen
                 cycles.push(Cycle { range: yr, mean, count: 0.5 });
@@ -74,11 +86,315 @@ pub fn rainflow(x: &[f64]) -> Vec<Cycle> {
     for w in stack.windows(2) {
         cycles.push(Cycle {
             range: (w[1] - w[0]).abs(),
-            mean: (w[1] + w[0]) / 2.0,
+            mean: w[1].midpoint(w[0]),
             count: 0.5,
         });
     }
     cycles
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MatrixBounds {
+    pub amplitude: [f64; 2],
+    pub mean: [f64; 2],
+}
+
+impl Default for MatrixBounds {
+    fn default() -> Self {
+        Self {
+            amplitude: [0.0, 1.0],
+            mean: [-1.0, 1.0],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MatrixSettings {
+    pub amplitude_bins: usize,
+    pub mean_bins: usize,
+    /// Full peak-to-valley reversal size in the original measurement unit.
+    pub hysteresis: f64,
+    pub bounds: Option<MatrixBounds>,
+}
+
+impl Default for MatrixSettings {
+    fn default() -> Self {
+        Self {
+            amplitude_bins: 20,
+            mean_bins: 20,
+            hysteresis: 0.0,
+            bounds: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct RainflowMatrix {
+    pub amplitude_edges: Vec<f64>,
+    pub mean_edges: Vec<f64>,
+    /// Rows correspond to amplitude bins and columns to mean bins.
+    pub counts: Vec<Vec<f64>>,
+    pub outside: f64,
+    pub reversals: usize,
+    pub runs: usize,
+    pub nonfinite: usize,
+}
+
+impl RainflowMatrix {
+    pub fn included(&self) -> f64 {
+        self.counts.iter().flatten().sum()
+    }
+}
+
+/// Keep an extreme only after a reversal has moved far enough in the
+/// opposite direction. Small excursions are suppressed before counting.
+fn hysteresis_reversals(values: &[f64], hysteresis: f64) -> Vec<f64> {
+    if hysteresis == 0.0 {
+        return turning_points(values);
+    }
+    let Some((&first, rest)) = values.split_first() else { return Vec::new() };
+    let mut remaining = rest.iter().copied();
+    let (mut low, mut high) = (first, first);
+    let mut points = Vec::new();
+    let (mut rising, mut extreme) = loop {
+        let Some(value) = remaining.next() else { return points };
+        if value - low >= hysteresis {
+            points.push(low);
+            break (true, value);
+        }
+        if high - value >= hysteresis {
+            points.push(high);
+            break (false, value);
+        }
+        low = low.min(value);
+        high = high.max(value);
+    };
+    for value in remaining {
+        if (rising && value >= extreme) || (!rising && value <= extreme) {
+            extreme = value;
+        } else if (value - extreme).abs() >= hysteresis {
+            points.push(extreme);
+            extreme = value;
+            rising = !rising;
+        }
+    }
+    points.push(extreme);
+    points
+}
+
+fn acquisition_cuts(channel: &Channel) -> Result<Vec<usize>> {
+    let mut cuts = vec![0];
+    if !channel.metadata.segments.is_empty() {
+        let review = review_channel(channel, None);
+        ensure!(review.invalid_segments == 0, "Invalid acquisition segment metadata");
+        for boundary in review.boundaries {
+            ensure!(!matches!(boundary.kind, BoundaryKind::OverlappingIndexes), "Overlapping acquisition segments");
+            let left = &review.segments[boundary.left_segment - 1];
+            let right = &review.segments[boundary.right_segment - 1];
+            cuts.extend([left.first_sample + left.samples, right.first_sample]);
+        }
+    }
+    cuts.push(channel.len());
+    cuts.sort_unstable();
+    cuts.dedup();
+    Ok(cuts)
+}
+
+fn edges([low, high]: [f64; 2], bins: usize) -> Result<Vec<f64>> {
+    ensure!(
+        low.is_finite() && high.is_finite() && low < high,
+        "Each class interval needs finite increasing limits"
+    );
+    let span = high - low;
+    ensure!(span.is_finite(), "Class interval is too wide");
+    let edges: Vec<_> = (0..bins).map(|i| low + span * (i as f64 / bins as f64)).chain([high]).collect();
+    ensure!(
+        edges.windows(2).all(|pair| pair[0] < pair[1]),
+        "Class interval is too narrow for the chosen number of bins"
+    );
+    Ok(edges)
+}
+
+fn classify(edges: &[f64], value: f64) -> Option<usize> {
+    let last = edges.len() - 1;
+    (value >= edges[0] && value <= edges[last]).then(|| (edges.partition_point(|edge| *edge <= value) - 1).min(last - 1))
+}
+
+/// Count amplitude (half range) × mean from original, ordered measurements.
+/// Missing samples and documented discontinuities split independent runs.
+pub fn rainflow_matrix(channel: &Channel, settings: MatrixSettings) -> Result<RainflowMatrix> {
+    ensure!(
+        (2..=128).contains(&settings.amplitude_bins) && (2..=128).contains(&settings.mean_bins),
+        "Use 2 to 128 bins per axis"
+    );
+    ensure!(
+        settings.hysteresis.is_finite() && settings.hysteresis >= 0.0,
+        "Hysteresis must be finite and nonnegative"
+    );
+    let cuts = acquisition_cuts(channel)?;
+    let mut cycles = Vec::new();
+    let mut reversals = 0;
+    let mut runs = 0;
+    for run in cuts
+        .windows(2)
+        .flat_map(|edge| channel.values[edge[0]..edge[1]].split(|value| !value.is_finite()))
+        .filter(|run| run.len() > 1)
+    {
+        let points = hysteresis_reversals(run, settings.hysteresis);
+        reversals += points.len();
+        runs += 1;
+        cycles.extend(count_reversals(points));
+    }
+    ensure!(runs > 0, "No run of at least two consecutive valid samples");
+    ensure!(
+        cycles.iter().all(|c| c.range.is_finite() && c.mean.is_finite()),
+        "A cycle is outside the representable numeric range"
+    );
+
+    let bounds = settings.bounds.unwrap_or_else(|| natural_bounds(&cycles, channel));
+    ensure!(bounds.amplitude[0] >= 0.0, "Amplitude classes must be nonnegative");
+    let amplitude_edges = edges(bounds.amplitude, settings.amplitude_bins)?;
+    let mean_edges = edges(bounds.mean, settings.mean_bins)?;
+    let mut counts = vec![vec![0.0; settings.mean_bins]; settings.amplitude_bins];
+    let mut outside = 0.0;
+    for cycle in cycles {
+        if let Some((amplitude, mean)) = classify(&amplitude_edges, cycle.range * 0.5).zip(classify(&mean_edges, cycle.mean)) {
+            counts[amplitude][mean] += cycle.count;
+        } else {
+            outside += cycle.count;
+        }
+    }
+    Ok(RainflowMatrix {
+        amplitude_edges,
+        mean_edges,
+        counts,
+        outside,
+        reversals,
+        runs,
+        nonfinite: channel.values.iter().filter(|value| !value.is_finite()).count(),
+    })
+}
+
+fn natural_bounds(cycles: &[Cycle], channel: &Channel) -> MatrixBounds {
+    let mean = channel.values.iter().copied().find(|value| value.is_finite()).unwrap_or_default();
+    let (mut low, mut high) = cycles
+        .iter()
+        .map(|cycle| cycle.mean)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), mean| (low.min(mean), high.max(mean)));
+    if cycles.is_empty() {
+        (low, high) = (mean, mean);
+    }
+    if low == high {
+        let pad = low.abs().max(1.0) * 0.01;
+        low = (low - pad).max(-f64::MAX);
+        high = (high + pad).min(f64::MAX);
+    }
+    let max_amplitude = cycles.iter().map(|cycle| cycle.range * 0.5).fold(0.0, f64::max);
+    MatrixBounds {
+        amplitude: [0.0, if max_amplitude > 0.0 { max_amplitude } else { 1.0 }],
+        mean: [low, high],
+    }
+}
+
+pub fn rainflow_matrix_analysis(channel: &Channel, settings: MatrixSettings) -> Result<AnalysisOutput> {
+    let matrix = rainflow_matrix(channel, settings)?;
+    let unit = channel.unit.as_str();
+    let title = tr!("Rainflow-Matrix: Amplitude × Mittelwert", "Rainflow matrix: amplitude × mean");
+    let mut result = AnalysisOutput::new(tr!("Betriebsfestigkeit", "Fatigue"), title, channel.label());
+    result.summary.push(tr_fmt!(
+        "{} gewichtete Zyklen in der Matrix, {} außerhalb der Klassen.",
+        "{} weighted cycles in the matrix, {} outside the class limits.",
+        fmt_num(matrix.included()),
+        fmt_num(matrix.outside)
+    ));
+    if matrix.runs > 1 || matrix.nonfinite > 0 {
+        result.summary.push(tr_fmt!(
+            "{} getrennte Abschnitte ausgewertet, {} ungültige Werte ausgelassen. Kein Lastwechsel wird über eine Lücke gezählt.",
+            "{} separate runs analyzed, {} invalid values omitted. No load cycle is counted across a gap.",
+            matrix.runs,
+            matrix.nonfinite
+        ));
+    }
+
+    let mut metrics = Table::key_values(
+        tr!("Klassierung", "Classification"),
+        vec![
+            (
+                tr!("Grenzen", "Limits"),
+                if settings.bounds.is_some() {
+                    tr!("Fest", "Fixed")
+                } else {
+                    tr!("Automatisch", "Automatic")
+                }
+                .into(),
+                "",
+            ),
+            (tr!("Hysterese (Schwingbreite)", "Hysteresis (full range)"), settings.hysteresis.into(), unit),
+            (tr!("Umkehrpunkte", "Reversals"), matrix.reversals.into(), ""),
+            (tr!("Amplitudenklassen", "Amplitude bins"), settings.amplitude_bins.into(), ""),
+            (tr!("Mittelwertklassen", "Mean bins"), settings.mean_bins.into(), ""),
+            (tr!("Amplitude von", "Minimum amplitude"), matrix.amplitude_edges[0].into(), unit),
+            (
+                tr!("Amplitude bis", "Maximum amplitude"),
+                (*matrix.amplitude_edges.last().unwrap()).into(),
+                unit,
+            ),
+            (tr!("Mittelwert von", "Minimum mean"), matrix.mean_edges[0].into(), unit),
+            (tr!("Mittelwert bis", "Maximum mean"), (*matrix.mean_edges.last().unwrap()).into(), unit),
+            (tr!("Zyklen in der Matrix", "Cycles in matrix"), matrix.included().into(), ""),
+            (tr!("Zyklen außerhalb", "Cycles outside"), matrix.outside.into(), ""),
+        ],
+    );
+    metrics.note = Some(
+        tr!(
+            "Amplitude = halbe Schwingbreite; Halbzyklen zählen 0,5. Eine Klasse enthält ihre Untergrenze und nur die letzte Klasse auch ihre Obergrenze.",
+            "Amplitude is half the cycle range; half cycles count as 0.5. A bin includes its lower bound and only the final bin also includes its upper bound."
+        )
+        .into(),
+    );
+    result.tables.push(metrics);
+    result.data.push(matrix_cells(&matrix, unit));
+    result.plots.push(PlotSpec::Heatmap {
+        title: format!("{title} – {}", channel.name),
+        x_label: tr_fmt!("Mittelwert [{unit}]", "Mean [{unit}]"),
+        y_label: tr_fmt!("Amplitude [{unit}]", "Amplitude [{unit}]"),
+        z_label: tr!("Schwingspiele", "Cycles").into(),
+        x: matrix.mean_edges.windows(2).map(|pair| pair[0].midpoint(pair[1])).collect(),
+        y: matrix.amplitude_edges.windows(2).map(|pair| pair[0].midpoint(pair[1])).collect(),
+        z: matrix.counts,
+        log_y: false,
+    });
+    Ok(result)
+}
+
+fn matrix_cells(matrix: &RainflowMatrix, unit: &str) -> DataBlock {
+    let cells = (matrix.mean_edges.len() - 1) * (matrix.amplitude_edges.len() - 1);
+    let mut amp_low = Vec::with_capacity(cells);
+    let mut amp_high = Vec::with_capacity(cells);
+    let mut mean_low = Vec::with_capacity(cells);
+    let mut mean_high = Vec::with_capacity(cells);
+    let mut counts = Vec::with_capacity(cells);
+    for (amplitude, row) in matrix.amplitude_edges.windows(2).zip(&matrix.counts) {
+        for (mean, &count) in matrix.mean_edges.windows(2).zip(row) {
+            amp_low.push(amplitude[0]);
+            amp_high.push(amplitude[1]);
+            mean_low.push(mean[0]);
+            mean_high.push(mean[1]);
+            counts.push(count);
+        }
+    }
+    DataBlock {
+        name: tr!("Rainflow-Klassen", "Rainflow bins").into(),
+        columns: vec![
+            (tr_fmt!("Amplitude Untergrenze [{unit}]", "Amplitude lower bound [{unit}]"), amp_low),
+            (tr_fmt!("Amplitude Obergrenze [{unit}]", "Amplitude upper bound [{unit}]"), amp_high),
+            (tr_fmt!("Mittelwert Untergrenze [{unit}]", "Mean lower bound [{unit}]"), mean_low),
+            (tr_fmt!("Mittelwert Obergrenze [{unit}]", "Mean upper bound [{unit}]"), mean_high),
+            (tr!("Schwingspiele", "Cycles").into(), counts),
+        ],
+        chart: false,
+        log_y: false,
+    }
 }
 
 /// Wöhlerlinie in Basquin-Form: N = N_ref · (S_ref / S)^k, S = Schwingbreite.
@@ -296,5 +612,93 @@ mod tests {
             endurance: None,
         };
         assert!((damage(&c, &sn) - 0.01).abs() < 1e-12);
+    }
+
+    fn channel(values: &[f64]) -> Channel {
+        Channel {
+            name: "Kraft".into(),
+            unit: "N".into(),
+            comment: String::new(),
+            values: values.to_vec(),
+            x: crate::data::XAxis::Uniform { dx: 1.0, x0: 0.0 },
+            x_is_time: true,
+            x_unit: "s".into(),
+            source_x_unit: "s".into(),
+            metadata: Default::default(),
+        }
+    }
+
+    #[test]
+    fn fixed_classes_match_between_runs_and_include_the_final_bound() {
+        let settings = MatrixSettings {
+            amplitude_bins: 2,
+            mean_bins: 2,
+            bounds: Some(MatrixBounds {
+                amplitude: [0.0, 2.0],
+                mean: [-2.0, 2.0],
+            }),
+            ..Default::default()
+        };
+        let first = rainflow_matrix(&channel(&[0.0, 4.0, 0.0]), settings).unwrap();
+        let second = rainflow_matrix(&channel(&[0.0, 4.0, 0.0, 4.0, 0.0]), settings).unwrap();
+        assert_eq!(first.amplitude_edges, [0.0, 1.0, 2.0]);
+        assert_eq!(first.mean_edges, [-2.0, 0.0, 2.0]);
+        assert_eq!(first.amplitude_edges, second.amplitude_edges);
+        assert_eq!(first.mean_edges, second.mean_edges);
+        assert_eq!(first.counts, vec![vec![0.0, 0.0], vec![0.0, 1.0]]);
+        assert_eq!(second.counts[1][1], 2.0);
+        assert_eq!(second.outside, 0.0);
+        let export = matrix_cells(&first, "N");
+        assert_eq!(export.columns[0].1, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(export.columns[2].1, [-2.0, 0.0, -2.0, 0.0]);
+        assert_eq!(export.columns[4].1, [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn hysteresis_removes_small_reversals_before_cycle_counting() {
+        let recording = channel(&[0.0, 5.0, 4.6, 5.2, 0.0]);
+        let plain = rainflow_matrix(&recording, MatrixSettings::default()).unwrap();
+        let gated = rainflow_matrix(
+            &recording,
+            MatrixSettings {
+                hysteresis: 1.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!((plain.included(), plain.reversals), (2.0, 5));
+        assert_eq!((gated.included(), gated.reversals), (1.0, 3));
+        assert_eq!(*gated.amplitude_edges.last().unwrap(), 2.6);
+        assert!(gated.mean_edges[0] < 2.6 && gated.mean_edges.last().unwrap() > &2.6);
+    }
+
+    #[test]
+    fn gaps_split_cycles_and_outside_values_do_not_shift_into_visible_bins() {
+        let settings = MatrixSettings {
+            bounds: Some(MatrixBounds {
+                amplitude: [0.0, 2.0],
+                mean: [-1.0, 3.0],
+            }),
+            ..Default::default()
+        };
+        let missing = rainflow_matrix(&channel(&[0.0, 2.0, f64::NAN, 10.0, 12.0]), settings).unwrap();
+        assert_eq!((missing.included(), missing.outside, missing.runs, missing.nonfinite), (0.5, 0.5, 2, 1));
+
+        let mut segments = channel(&[0.0, 2.0, 10.0, 12.0]);
+        segments.x = crate::data::XAxis::Explicit(vec![0.0, 1.0, 10.0, 11.0]);
+        segments.metadata.segments = vec![
+            crate::data::Segment {
+                start: 0,
+                len: 2,
+                ..Default::default()
+            },
+            crate::data::Segment {
+                start: 2,
+                len: 2,
+                ..Default::default()
+            },
+        ];
+        let mapped = rainflow_matrix(&segments, settings).unwrap();
+        assert_eq!((mapped.included(), mapped.outside, mapped.runs), (0.5, 0.5, 2));
     }
 }

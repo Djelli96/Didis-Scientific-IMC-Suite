@@ -51,7 +51,7 @@ pub fn read_bytes(buf: &[u8]) -> Result<(Dataset, Vec<ChannelReport>)> {
     };
     let mut reports = Vec::new();
     if file.processor == 2 {
-        warnings.push(
+        ds.notes.push(
             tr!(
                 "Datei im Big-Endian-Format (Motorola) – Werte werden entsprechend gelesen",
                 "The file uses big-endian (Motorola) byte order; samples are read accordingly"
@@ -118,7 +118,9 @@ pub fn read_bytes(buf: &[u8]) -> Result<(Dataset, Vec<ChannelReport>)> {
         tr_fmt!("Keine Kanäle lesbar:\n{}", "No readable channels:\n{}", warnings.join("\n"))
     );
     ds.trigger_time = ds.channels.iter().find_map(|ch| ch.metadata.trigger_time.clone());
-    ds.notes.extend(warnings);
+    for warning in warnings {
+        ds.warn_import(warning);
+    }
     Ok((ds, reports))
 }
 
@@ -308,7 +310,7 @@ fn describe_channel(r: &ChannelReport) -> String {
     )
 }
 
-fn unique_name(ds: &Dataset, base: String) -> String {
+pub(super) fn unique_name(ds: &Dataset, base: String) -> String {
     if ds.find(&base).is_none() {
         return base;
     }

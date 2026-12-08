@@ -8,7 +8,8 @@ use anyhow::Result;
 
 pub use design::{Band, Prototype};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FilterKind {
     ButterLowpass,
     ButterHighpass,
@@ -64,16 +65,19 @@ impl FilterKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FilterSpec {
     pub kind: FilterKind,
+    #[serde(with = "crate::data::metadata::scalar")]
     pub f1: f64,
+    #[serde(with = "crate::data::metadata::scalar")]
     pub f2: f64,
     /// Ordnung (IIR) bzw. Kernel-/Fensterlänge (Median, SG, Mittelwert)
     pub order: usize,
     /// Savitzky-Golay: Polynomordnung
     pub poly: usize,
     /// Tschebyscheff: Welligkeit in dB
+    #[serde(with = "crate::data::metadata::scalar")]
     pub ripple_db: f64,
 }
 

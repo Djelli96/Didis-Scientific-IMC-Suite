@@ -37,6 +37,7 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
             }
         }
     });
+    rainflow_matrix_controls(ui, app);
     ui.horizontal_wrapped(|ui| {
         section(ui, tr!("Ereignisse", "Events"));
         ui.label(tr!("Schwelle", "Threshold"));
@@ -166,14 +167,75 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
         });
 }
 
+fn rainflow_matrix_controls(ui: &mut egui::Ui, app: &mut App) {
+    egui::CollapsingHeader::new(tr!("Rainflow-Matrix: Amplitude × Mittelwert", "Rainflow matrix: amplitude × mean"))
+        .id_salt("rainflow-amplitude-mean")
+        .show(ui, |ui| {
+            let settings = &mut app.state.p.rainflow_matrix;
+            ui.horizontal_wrapped(|ui| {
+                int(ui, tr!("Amplitudenklassen", "Amplitude bins"), &mut settings.amplitude_bins, 2..=128);
+                int(ui, tr!("Mittelwertklassen", "Mean bins"), &mut settings.mean_bins, 2..=128);
+                ui.label(tr!("Hysterese (Schwingbreite)", "Hysteresis (full range)"));
+                ui.add(egui::DragValue::new(&mut settings.hysteresis).speed(0.1).range(0.0..=f64::MAX));
+                let mut fixed = settings.bounds.is_some();
+                if ui.checkbox(&mut fixed, tr!("Feste Grenzen", "Fixed limits")).changed() {
+                    settings.bounds = fixed.then(fatigue::MatrixBounds::default);
+                }
+            });
+            if let Some(bounds) = &mut settings.bounds {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr!("Amplitude von", "Amplitude from"));
+                    ui.add(egui::DragValue::new(&mut bounds.amplitude[0]).speed(0.1).range(0.0..=f64::MAX));
+                    ui.label(tr!("bis", "to"));
+                    ui.add(egui::DragValue::new(&mut bounds.amplitude[1]).speed(0.1).range(0.0..=f64::MAX));
+                    ui.label(tr!("Mittelwert von", "Mean from"));
+                    ui.add(egui::DragValue::new(&mut bounds.mean[0]).speed(0.1));
+                    ui.label(tr!("bis", "to"));
+                    ui.add(egui::DragValue::new(&mut bounds.mean[1]).speed(0.1));
+                });
+            }
+            let settings = *settings;
+            if run_tip(
+                ui,
+                tr!("Matrix berechnen", "Calculate matrix"),
+                tr!(
+                    "Originalwerte des Hauptkanals; Hysterese und Grenzen in seiner Einheit. Feste Grenzen und gleiche Klassenzahlen erlauben einen Vergleich per Excel-Export. Außerhalb liegende Zyklen werden separat ausgewiesen.",
+                    "Original samples from the primary channel; hysteresis and limits are in its unit. Fixed limits and identical bin counts support comparison via Excel. Cycles outside the limits are reported separately."
+                ),
+            ) {
+                rainflow_matrix_action(app, settings);
+            }
+        });
+}
+
+fn rainflow_matrix_action(app: &mut App, settings: fatigue::MatrixSettings) {
+    let Some(active) = app.state.active_data() else { return };
+    let index = app.state.primary;
+    if active.ds.channels.get(index).is_none() {
+        return;
+    }
+    let dataset = active.ds.clone();
+    app.analyze(tr!("Rainflow-Matrix", "Rainflow matrix"), move || {
+        Ok(vec![fatigue::rainflow_matrix_analysis(&dataset.channels[index], settings)?])
+    });
+}
+
 fn tacho_action(app: &mut App) {
     let Some(data) = app.state.active_data() else { return };
     let revision = data.revision.clone();
     let Some(source) = data.ds.channels.get(app.state.primary) else { return };
+    let source_name = source.name.clone();
     let mut metadata = source.metadata.for_derived_channel(false);
     metadata.trigger_time = metadata.trigger_time.or_else(|| data.ds.trigger_time.clone());
     let ppr = app.state.p.pulses_per_rev;
     let Some(s) = primary(app) else { return };
+    metadata.derivation = Some(crate::data::Derivation::new(
+        vec![source_name],
+        crate::data::DerivationOperation::Tachometer {
+            pulses_per_revolution: ppr,
+            sample_rate_hz: s.fs,
+        },
+    ));
     app.spawn(tr_fmt!("Drehzahl aus {}", "Rotational speed from {}", s.name), move || {
         let (t, rpm, out) = events::tacho_speed(&s, ppr, None)?;
         let channel = Channel {
