@@ -85,6 +85,16 @@ pub fn primary(app: &mut App) -> Option<Signal> {
     }
 }
 
+pub fn confirm(title: &str, description: &str) -> bool {
+    rfd::MessageDialog::new()
+        .set_title(title)
+        .set_description(description)
+        .set_level(rfd::MessageLevel::Warning)
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show()
+        == rfd::MessageDialogResult::Yes
+}
+
 pub fn secondary(app: &mut App) -> Option<Signal> {
     match app.state.secondary_signal() {
         Ok(s) => Some(s),
@@ -117,7 +127,6 @@ pub fn aligned_pair(app: &mut App) -> Option<(Signal, Signal)> {
                 .get(st.secondary)
                 .ok_or_else(|| anyhow::anyhow!(tr!("Zweitkanal fehlt", "Secondary channel is missing")))?;
         let (va, vb, fs, t0) = crate::data::align_pair_with_time(a, b)?;
-        let fs = st.fs_override().unwrap_or(fs);
         let mk = |c: &crate::data::Channel, v: Vec<f64>| Signal {
             name: c.name.clone(),
             unit: c.unit.clone(),

@@ -93,6 +93,11 @@ pub fn read_text(bytes: &[u8]) -> anyhow::Result<RawTable> {
 }
 
 fn decode(bytes: &[u8]) -> String {
+    for (bom, encoding) in [([0xFF, 0xFE], encoding_rs::UTF_16LE), ([0xFE, 0xFF], encoding_rs::UTF_16BE)] {
+        if let Some(payload) = bytes.strip_prefix(&bom) {
+            return encoding.decode_without_bom_handling(payload).0.into_owned();
+        }
+    }
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
@@ -150,6 +155,22 @@ pub fn parse_num(s: &str, dec: char) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_loader_accepts_utf16_bom_in_both_byte_orders() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("test.csv");
+        let csv = "Zeit [s];Höhe\r\n0;1,5\r\n1;2,5\r\n";
+        for (bom, encode) in [([0xFF, 0xFE], u16::to_le_bytes as fn(u16) -> [u8; 2]), ([0xFE, 0xFF], u16::to_be_bytes)] {
+            let bytes: Vec<_> = bom.into_iter().chain(csv.encode_utf16().flat_map(encode)).collect();
+            std::fs::write(&path, bytes).unwrap();
+            let crate::io::Loaded::Table(table) = crate::io::load(&path).unwrap() else {
+                panic!("expected text table")
+            };
+            assert_eq!(table.headers, ["Zeit [s]", "Höhe"]);
+            assert_eq!(table.columns[1], [1.5, 2.5]);
+        }
+    }
 
     #[test]
     fn german_csv() {

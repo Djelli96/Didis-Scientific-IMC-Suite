@@ -127,7 +127,7 @@ try {
         }
         $installAttempted = $true
         $report.install_exit_code = Invoke-LoggedProcess msiexec.exe @('/i', $candidate, '/qn', '/norestart', '/L*v', (Join-Path $logs 'install.log')) 'install' @(0, 3010)
-        foreach ($executable in @('scientific_suite.exe', 'imc-info.exe', 'imc_convert.exe')) {
+        foreach ($executable in @('scientific_suite.exe', 'imc-info.exe', 'imc_convert.exe', 'imc_test.exe', 'imc_finalize.exe')) {
             if (-not (Test-Path -LiteralPath (Join-Path $installDirectory $executable) -PathType Leaf)) {
                 throw "Installed executable missing: $executable"
             }
@@ -146,7 +146,7 @@ finally {
     if ($installAttempted) {
         try {
             $report.uninstall_exit_code = Invoke-LoggedProcess msiexec.exe @('/x', $candidate, '/qn', '/norestart', '/L*v', (Join-Path $logs 'uninstall.log')) 'uninstall' @(0, 3010, 1605)
-            foreach ($executable in @('scientific_suite.exe', 'imc-info.exe', 'imc_convert.exe')) {
+            foreach ($executable in @('scientific_suite.exe', 'imc-info.exe', 'imc_convert.exe', 'imc_test.exe', 'imc_finalize.exe')) {
                 if (Test-Path -LiteralPath (Join-Path $installDirectory $executable)) { throw "Uninstall left $executable behind." }
             }
         }

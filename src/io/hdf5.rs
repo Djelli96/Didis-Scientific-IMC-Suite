@@ -101,6 +101,10 @@ fn validate_channel(channel: &Channel) -> Result<()> {
 }
 
 pub fn write_dataset(dataset: &Dataset, path: &Path) -> Result<()> {
+    super::write_atomic(path, |temp| write_dataset_to(dataset, temp))
+}
+
+fn write_dataset_to(dataset: &Dataset, path: &Path) -> Result<()> {
     ensure!(dataset.channels.len() <= MAX_CHANNELS, "Too many HDF5 channels");
     for channel in &dataset.channels {
         validate_channel(channel)?;

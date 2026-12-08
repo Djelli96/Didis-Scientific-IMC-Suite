@@ -4,6 +4,7 @@
 //! * Datenexport: alle Kanäle eines Datensatzes mit Zeitachse.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -22,6 +23,7 @@ struct Formats {
     bold: Format,
     header: Format,
     num: Format,
+    scientific: Format,
     text: Format,
     note: Format,
 }
@@ -44,10 +46,23 @@ impl Formats {
                 .set_num_format("0.0######")
                 .set_border(FormatBorder::Thin)
                 .set_border_color(border),
+            scientific: Format::new()
+                .set_num_format("0.000E+00")
+                .set_border(FormatBorder::Thin)
+                .set_border_color(border),
             text: Format::new().set_border(FormatBorder::Thin).set_border_color(border),
             note: Format::new().set_italic().set_font_color(Color::RGB(0x666666)),
         }
     }
+}
+
+fn scientific_number(value: f64) -> bool {
+    let magnitude = value.abs();
+    magnitude > 0.0 && !(1e-3..1e7).contains(&magnitude)
+}
+
+fn row_windows(rows: usize, limit: usize) -> impl Iterator<Item = Range<usize>> {
+    (0..rows.max(1)).step_by(limit).map(move |start| start..(start + limit).min(rows))
 }
 
 /// Gültiger, eindeutiger Blattname (max. 31 Zeichen, ohne []:*?/\).
@@ -67,7 +82,10 @@ fn sheet_name(base: &str, used: &mut HashSet<String>) -> String {
 
 fn write_value(ws: &mut Worksheet, row: u32, col: u16, v: &Value, f: &Formats) -> Result<(), XlsxError> {
     match v {
-        Value::Num(x) if x.is_finite() => ws.write_number_with_format(row, col, *x, &f.num).map(|_| ()),
+        Value::Num(x) if x.is_finite() => {
+            let style = if scientific_number(*x) { &f.scientific } else { &f.num };
+            ws.write_number_with_format(row, col, *x, style).map(|_| ())
+        }
         Value::Num(x) => ws
             .write_string_with_format(
                 row,
@@ -111,14 +129,14 @@ fn write_table(ws: &mut Worksheet, mut row: u32, t: &Table, f: &Formats) -> Resu
     Ok(row + 1)
 }
 
-fn write_data_block(ws: &mut Worksheet, sheet: &str, b: &DataBlock, f: &Formats) -> Result<(), XlsxError> {
+fn write_data_block(ws: &mut Worksheet, sheet: &str, b: &DataBlock, f: &Formats, rows: Range<usize>) -> Result<(), XlsxError> {
     ws.write_string_with_format(0, 0, &b.name, &f.title)?;
-    let n = b.columns.iter().map(|c| c.1.len()).max().unwrap_or(0).min(MAX_ROWS);
+    let n = rows.len();
     for (c, (name, vals)) in b.columns.iter().enumerate() {
         let col = c as u16;
         ws.write_string_with_format(2, col, name, &f.header)?;
         ws.set_column_width(col, 16)?;
-        for (i, v) in vals.iter().take(n).enumerate() {
+        for (i, v) in vals.iter().skip(rows.start).take(n).enumerate() {
             if v.is_finite() {
                 ws.write_number(3 + i as u32, col, *v)?;
             }
@@ -235,23 +253,35 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
         }
         listing.push((name.clone(), section_title(sec)));
         for (k, b) in sec.data.iter().enumerate() {
-            let dname = sheet_name(
-                &tr_fmt!(
-                    "{:02} Daten {}",
-                    "{:02} Data {}",
-                    i + 1,
-                    if sec.data.len() > 1 {
-                        format!("{} {}", k + 1, b.name)
-                    } else {
-                        b.name.clone()
-                    }
-                ),
-                &mut used,
+            let base = tr_fmt!(
+                "{:02} Daten {}",
+                "{:02} Data {}",
+                i + 1,
+                if sec.data.len() > 1 {
+                    format!("{} {}", k + 1, b.name)
+                } else {
+                    b.name.clone()
+                }
             );
-            let ws = wb.add_worksheet();
-            ws.set_name(&dname)?;
-            write_data_block(ws, &dname, b, &f)?;
-            listing.push((dname, tr_fmt!("Daten: {}", "Data: {}", b.name)));
+            let total = b.columns.iter().map(|column| column.1.len()).max().unwrap_or(0);
+            for rows in row_windows(total, MAX_ROWS) {
+                let dname = sheet_name(&base, &mut used);
+                let ws = wb.add_worksheet();
+                ws.set_name(&dname)?;
+                let description = if total > MAX_ROWS {
+                    tr_fmt!(
+                        "Daten: {} (Zeilen {}–{} von {total})",
+                        "Data: {} (rows {}–{} of {total})",
+                        b.name,
+                        rows.start + 1,
+                        rows.end
+                    )
+                } else {
+                    tr_fmt!("Daten: {}", "Data: {}", b.name)
+                };
+                write_data_block(ws, &dname, b, &f, rows)?;
+                listing.push((dname, description));
+            }
         }
     }
 
@@ -267,13 +297,28 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
 
 pub fn export(data: &ReportData, composed: &Composed, path: &Path) -> Result<()> {
     let bytes = render(data, composed)?;
-    std::fs::write(path, bytes).with_context(|| {
+    crate::io::write_atomic(path, |temp| Ok(std::fs::write(temp, bytes)?)).with_context(|| {
         tr_fmt!(
             "Excel-Datei '{}' konnte nicht geschrieben werden",
             "Could not write Excel file '{}'",
             path.display()
         )
-    })
+    })?;
+    for data in data.sections.iter().flat_map(|section| &section.data) {
+        let rows = data.columns.iter().map(|column| column.1.len()).max().unwrap_or(0);
+        if rows > MAX_ROWS {
+            let sheets = rows.div_ceil(MAX_ROWS);
+            eprintln!(
+                "{}",
+                tr_fmt!(
+                    "{}: {rows} Datenzeilen auf {sheets} Excel-Blätter verteilt.",
+                    "{}: {rows} data rows split across {sheets} Excel sheets.",
+                    data.name
+                )
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Exportiert alle Kanäle eines Datensatzes. Kanäle mit identischer Zeitachse teilen
@@ -281,8 +326,57 @@ pub fn export(data: &ReportData, composed: &Composed, path: &Path) -> Result<()>
 pub fn export_dataset(ds: &Dataset, path: &Path) -> Result<()> {
     let f = Formats::new();
     let mut wb = Workbook::new();
-    let ws = wb.add_worksheet();
-    ws.set_name(tr!("Messdaten", "Measurement data"))?;
+    let rows = ds.channels.iter().map(crate::data::Channel::len).max().unwrap_or(0);
+    for (index, window) in row_windows(rows, MAX_ROWS).enumerate() {
+        let ws = wb.add_worksheet();
+        let base = tr!("Messdaten", "Measurement data");
+        let name = if index == 0 { base.into() } else { format!("{base} ({})", index + 1) };
+        ws.set_name(name)?;
+        write_channel_rows(ws, ds, &f, window)?;
+    }
+    let info = wb.add_worksheet();
+    info.set_name("Info")?;
+    info.write_string_with_format(0, 0, tr!("Quelle", "Source"), &f.bold)?;
+    info.write_string(0, 1, ds.source.display().to_string())?;
+    info.write_string_with_format(1, 0, "Format", &f.bold)?;
+    info.write_string(1, 1, &ds.format)?;
+    if rows > MAX_ROWS {
+        let sheets = rows.div_ceil(MAX_ROWS);
+        info.write_string(
+            2,
+            0,
+            tr_fmt!(
+                "{rows} Messzeilen auf {sheets} Datenblätter verteilt.",
+                "{rows} measurement rows split across {sheets} data sheets."
+            ),
+        )?;
+    }
+    for (k, n) in ds.notes.iter().enumerate() {
+        info.write_string(3 + k as u32, 0, n)?;
+    }
+    info.set_column_width(0, 20)?;
+    info.set_column_width(1, 80)?;
+    crate::io::write_atomic(path, |temp| Ok(wb.save(temp)?)).with_context(|| {
+        tr_fmt!(
+            "Excel-Datei '{}' konnte nicht geschrieben werden",
+            "Could not write Excel file '{}'",
+            path.display()
+        )
+    })?;
+    if rows > MAX_ROWS {
+        let sheets = rows.div_ceil(MAX_ROWS);
+        eprintln!(
+            "{}",
+            tr_fmt!(
+                "{rows} Messzeilen auf {sheets} Excel-Blätter verteilt.",
+                "{rows} measurement rows split across {sheets} Excel sheets."
+            )
+        );
+    }
+    Ok(())
+}
+
+fn write_channel_rows(ws: &mut Worksheet, ds: &Dataset, f: &Formats, rows: Range<usize>) -> Result<()> {
     let mut col: u16 = 0;
     let mut i = 0;
     while i < ds.channels.len() {
@@ -304,12 +398,12 @@ pub fn export_dataset(ds: &Dataset, path: &Path) -> Result<()> {
         } else {
             format!("x [{}]", base.x_unit)
         };
-        let n = base.len().min(MAX_ROWS);
+        let end = rows.end.min(base.len());
         ws.write_string_with_format(0, col, &xname, &f.header)?;
-        let xs = base.x_values();
-        for (r, v) in xs.iter().take(n).enumerate() {
+        for (r, i) in (rows.start..end).enumerate() {
+            let v = base.x_at(i);
             if v.is_finite() {
-                ws.write_number(1 + r as u32, col, *v)?;
+                ws.write_number(1 + r as u32, col, v)?;
             }
         }
         ws.set_column_width(col, 14)?;
@@ -317,7 +411,7 @@ pub fn export_dataset(ds: &Dataset, path: &Path) -> Result<()> {
         for &k in &group {
             let ch = &ds.channels[k];
             ws.write_string_with_format(0, col, ch.label(), &f.header)?;
-            for (r, v) in ch.values.iter().take(n).enumerate() {
+            for (r, v) in ch.values.iter().take(end).skip(rows.start).enumerate() {
                 if v.is_finite() {
                     ws.write_number(1 + r as u32, col, *v)?;
                 }
@@ -328,24 +422,6 @@ pub fn export_dataset(ds: &Dataset, path: &Path) -> Result<()> {
         i = j;
     }
     ws.set_freeze_panes(1, 0)?;
-    let info = wb.add_worksheet();
-    info.set_name("Info")?;
-    info.write_string_with_format(0, 0, tr!("Quelle", "Source"), &f.bold)?;
-    info.write_string(0, 1, ds.source.display().to_string())?;
-    info.write_string_with_format(1, 0, "Format", &f.bold)?;
-    info.write_string(1, 1, &ds.format)?;
-    for (k, n) in ds.notes.iter().enumerate() {
-        info.write_string(3 + k as u32, 0, n)?;
-    }
-    info.set_column_width(0, 20)?;
-    info.set_column_width(1, 80)?;
-    wb.save(path).with_context(|| {
-        tr_fmt!(
-            "Excel-Datei '{}' konnte nicht geschrieben werden",
-            "Could not write Excel file '{}'",
-            path.display()
-        )
-    })?;
     Ok(())
 }
 
@@ -354,6 +430,37 @@ mod tests {
     use std::io::Cursor;
 
     use calamine::{Data, Reader, Xlsx, open_workbook};
+
+    #[test]
+    fn excel_selects_scientific_format_for_tiny_and_large_values() {
+        assert!(scientific_number(3.2e-9));
+        assert!(scientific_number(-1e7));
+        assert!(!scientific_number(0.0));
+        assert!(!scientific_number(0.001));
+    }
+
+    #[test]
+    fn excel_windows_preserve_all_rows_of_a_million_value_channel() {
+        let windows: Vec<_> = row_windows(1_100_000, MAX_ROWS).collect();
+        assert_eq!(windows, [0..1_048_000, 1_048_000..1_100_000]);
+        let mut workbook = Workbook::new();
+        let f = Formats::new();
+        let data = DataBlock {
+            name: "Ordinate".into(),
+            columns: vec![("Y".into(), vec![1.0, 2.0, 3.0])],
+            chart: false,
+            log_y: false,
+        };
+        for (index, window) in row_windows(3, 2).enumerate() {
+            let name = format!("Block {index}");
+            let sheet = workbook.add_worksheet();
+            sheet.set_name(&name).unwrap();
+            write_data_block(sheet, &name, &data, &f, window).unwrap();
+        }
+        let mut workbook = Xlsx::new(Cursor::new(workbook.save_to_buffer().unwrap())).unwrap();
+        assert_eq!(workbook.worksheet_range("Block 0").unwrap().get_value((4, 0)), Some(&Data::Float(2.0)));
+        assert_eq!(workbook.worksheet_range("Block 1").unwrap().get_value((3, 0)), Some(&Data::Float(3.0)));
+    }
 
     use super::*;
     use crate::data::{Channel, XAxis};

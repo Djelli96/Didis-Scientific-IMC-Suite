@@ -439,6 +439,20 @@ fn atomic_writer_preserves_existing_file_after_partial_failure() {
 }
 
 #[test]
+fn failed_library_csv_export_preserves_original_and_source_alias_is_rejected() {
+    let temp = TempDir::new();
+    let path = temp.0.join("original.csv");
+    std::fs::write(&path, "original csv").unwrap();
+    let invalid = ExportOptions {
+        delimiter: '\n',
+        ..Default::default()
+    };
+    assert!(export::write_dataset(&dataset(), &path, &invalid).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "original csv");
+    assert!(export::ensure_output_is_not_source(&path, &temp.0.join(".").join("original.csv")).is_err());
+}
+
+#[test]
 fn inspection_reports_values_and_block_offsets_and_fails_strict_on_warnings() {
     let temp = TempDir::new();
     let input = temp.0.join("pulse.raw");

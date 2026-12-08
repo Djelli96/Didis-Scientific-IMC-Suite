@@ -114,6 +114,9 @@ impl Stats {
     }
 
     pub fn box_stats(&self, sorted: &[f64]) -> BoxStats {
+        if self.n == 0 {
+            return BoxStats { min: f64::NAN, max: f64::NAN, ..BoxStats::default() };
+        }
         let lo_lim = self.q25 - 1.5 * self.iqr;
         let hi_lim = self.q75 + 1.5 * self.iqr;
         BoxStats {

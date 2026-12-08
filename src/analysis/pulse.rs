@@ -97,11 +97,20 @@ pub fn measure(ch: &Channel, options: PulseOptions) -> Result<PulseMetrics> {
     let peak = measured_peak_around(ch, options.range, options.mode, options.baseline)
         .ok_or_else(|| anyhow::anyhow!(tr!("Keine gültigen Messwerte im gewählten Bereich", "No valid samples in the selected range")))?;
     let excursion = peak.value - options.baseline;
-    ensure!(
-        excursion != 0.0,
-        "{}",
-        tr!("Kein Impuls über dem Grundwert vorhanden", "No pulse above the baseline")
-    );
+    match options.mode {
+        PeakMode::Positive => ensure!(
+            excursion > 0.0,
+            tr!("Kein positiver Impuls über dem Grundwert", "No positive pulse above the baseline")
+        ),
+        PeakMode::Negative => ensure!(
+            excursion < 0.0,
+            tr!("Kein negativer Impuls unter dem Grundwert", "No negative pulse below the baseline")
+        ),
+        PeakMode::Absolute => ensure!(
+            excursion != 0.0,
+            tr!("Kein Impuls gegenüber dem Grundwert", "No pulse relative to the baseline")
+        ),
+    }
     let direction = excursion.signum();
     let level = excursion.abs() * options.fraction;
     let signed = |v: f64| (v - options.baseline) * direction;
@@ -311,6 +320,23 @@ mod tests {
         .unwrap();
         assert_eq!(m.peak.index, 1);
         assert!((m.width.unwrap() - 0.15).abs() < 1e-12);
+    }
+
+    #[test]
+    fn pulse_rejects_excursion_of_the_wrong_polarity() {
+        let dip = channel(vec![5.0, 3.0, 4.0]);
+        let options = PulseOptions {
+            baseline: 6.0,
+            mode: PeakMode::Positive,
+            ..Default::default()
+        };
+        assert!(measure(&dip, options).unwrap_err().to_string().contains(tr!("positiver", "positive")));
+        let peak = channel(vec![7.0, 9.0, 8.0]);
+        let options = PulseOptions {
+            mode: PeakMode::Negative,
+            ..options
+        };
+        assert!(measure(&peak, options).unwrap_err().to_string().contains(tr!("negativer", "negative")));
     }
     #[test]
     fn missing_flank_and_endpoint_are_reported_as_clipped() {

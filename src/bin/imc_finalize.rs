@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use scientific_suite::{
-    acceptance::{TestProfile, Verdict, evaluate},
+    acceptance::{TestProfile, Verdict, evaluate, verdict_priority_note},
     acceptance_report::{RunIdentity, write_run_json, write_run_pdf},
 };
 use serde::{Deserialize, Serialize};
@@ -44,7 +44,7 @@ struct Args {
 fn main() -> ExitCode {
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("{HELP}");
+        println!("{HELP}\n{}", verdict_priority_note());
         return ExitCode::SUCCESS;
     }
     match parse_args(args).and_then(run) {

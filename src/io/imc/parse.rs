@@ -1,6 +1,6 @@
 //! Interpretiert die Keys und baut die Kanalstruktur ([`ImcFile`]) auf.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use super::fields::{Fields, codepage_encoding, decode_text_codepage};
 use super::keys::{RawKey, tokenize};
@@ -60,8 +60,15 @@ fn handle_key(
             let mut f = Fields::encoded(key.content, "NO", file.codepage.as_deref());
             let origin = f.int()?;
             let generator = f.sized_text().unwrap_or_default();
-            file.origin = Some(format!("{} ({})", generator, if origin == 1 { "berechnet" } else { "Original" }));
+            let kind = if origin == 1 {
+                tr!("berechnet", "calculated")
+            } else {
+                tr!("Original", "original")
+            };
+            file.origin = Some(format!("{generator} ({kind})"));
             file.metadata.origin = file.origin.clone().unwrap_or_default();
+            file.metadata.properties.insert("imc_origin_generator".into(), generator);
+            file.metadata.properties.insert("imc_origin_flag".into(), origin.to_string());
         }
         b"NL" => {
             let mut f = Fields::new(key.content, "NL");
@@ -128,11 +135,7 @@ fn handle_key(
             };
             if key.version >= 2 {
                 let _reduction = f.opt_int();
-                let multi_events = f.opt_int();
-                if multi_events.is_some_and(|n| n != 0) {
-                    file.warnings
-                        .push("CD: event timing flags present; event descriptors are retained but not interpreted".into());
-                }
+                let _multi_events = f.opt_int();
                 let _sort_buffer = f.opt_int();
                 cd.x0 = f.opt_float();
                 cd.pretrigger_application = f.opt_int();
@@ -299,47 +302,64 @@ fn parse_cb(content: &[u8]) -> Result<Vec<BufferInfo>> {
     let mut f = Fields::new(content, "Cb");
     let n = f.usize()?;
     let user_bytes = f.usize()?;
-    anyhow::ensure!(n >= 1, "Cb ohne Puffer");
-    // Ob ein NewEvent-Feld folgt, lässt sich nur über die Feldanzahl erkennen
-    // (bei Userinfo-Länge 0 eindeutig).
-    let remaining_fields = f.rest().iter().filter(|&&b| b == b',').count() + 1;
+    anyhow::ensure!(n >= 1, tr!("Cb ohne Puffer", "Cb contains no buffers"));
+    let remaining = f.rest();
+    let remaining_fields = remaining.iter().filter(|&&b| b == b',').count() + 1;
     anyhow::ensure!(
         n <= remaining_fields / 9,
         tr_fmt!("Cb enthält weniger Felder als für {n} Puffer benötigt", "Cb has too few fields for {n} buffers")
     );
-    let has_extra_event = user_bytes == 0 && n.checked_mul(11) == Some(remaining_fields);
+    // UserInfo may contain arbitrary commas, so only complete descriptor
+    // layouts distinguish the documented event field from legacy writers
+    // that omitted it.
+    parse_cb_buffers(remaining, n, user_bytes, true).or_else(|_| parse_cb_buffers(remaining, n, user_bytes, false))
+}
 
+fn parse_cb_buffers(bytes: &[u8], n: usize, user_bytes: usize, has_event_field: bool) -> Result<Vec<BufferInfo>> {
+    let mut f = Fields::new(bytes, "Cb");
     let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        let b = BufferInfo {
-            buffer_ref: f.int()?,
-            sample_key_index: f.int()?,
-            offset_in_cs: f.usize()?,
-            size: f.usize()?,
-            offset_first_sample: f.usize()?,
-            filled_bytes: f.usize()?,
-            new_event: f.int()? == 1,
-            x0: f.float()?,
-            add_time: f.float()?,
-        };
-        out.push(b);
-        if user_bytes > 0 || i + 1 < n || !f.at_end() {
-            anyhow::ensure!(
-                user_bytes <= f.rest().len(),
-                tr!("Cb: Userinfo überschreitet den Key-Inhalt", "Cb: user information exceeds the key length")
-            );
-            if user_bytes == 0 {
-                // Zero is a minimum user-info size, not necessarily an empty
-                // field. Some writers append a delimiter-terminated string.
-                let _ = f.raw()?;
-            } else {
-                f.skip_bytes(user_bytes);
-            }
-            if has_extra_event {
-                let _ = f.int();
-            }
+    for _ in 0..n {
+        let buffer_ref = f.int()?;
+        let sample_key_index = f.int()?;
+        let offset_in_cs = f.usize()?;
+        let size = f.usize()?;
+        let offset_first_sample = f.usize()?;
+        let filled_bytes = f.usize()?;
+        let _reserved = f.raw()?;
+        let x0 = f.float()?;
+        let add_time = f.float()?;
+        if user_bytes > 0 {
+            f.binary(user_bytes)
+                .context(tr!("Cb: Userinfo überschreitet den Key-Inhalt", "Cb: user information exceeds the key length"))?;
+        } else if !f.at_end() {
+            // Some legacy writers still have a delimiter-terminated string
+            // in the zero-length UserInfo field.
+            f.raw()?;
         }
+        let new_event = if has_event_field {
+            anyhow::ensure!(!f.at_end(), tr!("Cb: Eventfeld fehlt", "Cb: missing event field"));
+            let event = f.int()?;
+            anyhow::ensure!(matches!(event, 0 | 1), tr!("Cb: ungültiges Eventfeld", "Cb: invalid event field"));
+            event == 1
+        } else {
+            false
+        };
+        out.push(BufferInfo {
+            buffer_ref,
+            sample_key_index,
+            offset_in_cs,
+            size,
+            offset_first_sample,
+            filled_bytes,
+            new_event,
+            x0,
+            add_time,
+        });
     }
+    anyhow::ensure!(
+        f.at_end(),
+        tr!("Cb: nicht zugeordnete Felder nach Puffern", "Cb: unexpected fields after buffers")
+    );
     Ok(out)
 }
 
@@ -388,5 +408,15 @@ mod tests {
         assert_eq!(buffers[1].buffer_ref, 2);
         let buffers = parse_cb(b"2,3,1,1,0,4,0,4,1,0,0,a,b,2,1,4,4,0,4,1,2,0,c,d").unwrap();
         assert_eq!(buffers[1].offset_in_cs, 4);
+    }
+
+    #[test]
+    fn buffer_event_follows_fixed_binary_user_information_not_reserved_field() {
+        let buffers = parse_cb(b"2,3,1,1,0,4,0,4,1,0,0,a,b,0,2,1,4,4,0,4,0,2,0,c,d,1").unwrap();
+        assert_eq!(buffers[1].buffer_ref, 2);
+        assert_eq!(buffers[1].offset_in_cs, 4);
+        assert_eq!(buffers[1].x0, 2.0);
+        assert!(!buffers[0].new_event);
+        assert!(buffers[1].new_event);
     }
 }

@@ -52,7 +52,7 @@ struct Args {
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| matches!(arg.as_str(), "--help" | "-h")) {
-        println!("{HELP}");
+        println!("{HELP}\n{}", acceptance::verdict_priority_note());
         return ExitCode::SUCCESS;
     }
     let result = if args.get(1).is_some_and(|argument| argument == "--profile") {
@@ -343,13 +343,13 @@ fn evaluate(args: &Args, unit: Option<&str>, measured: Option<&Observation>, imp
             Verdict::Inconclusive,
             Some("Review the import warnings before rerunning with --allow-import-warnings"),
         )
+    } else if checks.iter().any(|check| check.verdict == Verdict::Fail) {
+        (Verdict::Fail, None)
     } else if checks.iter().any(|check| check.verdict == Verdict::Inconclusive) {
         (
             Verdict::Inconclusive,
             Some("Both pulse flanks are required for a width limit; the full width could not be measured"),
         )
-    } else if checks.iter().any(|check| check.verdict == Verdict::Fail) {
-        (Verdict::Fail, None)
     } else {
         (Verdict::Pass, None)
     };

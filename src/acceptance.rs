@@ -398,12 +398,20 @@ fn combined_verdict(verdicts: impl IntoIterator<Item = Verdict>) -> Verdict {
     let mut combined = Verdict::Pass;
     for verdict in verdicts {
         match verdict {
-            Verdict::Inconclusive => return Verdict::Inconclusive,
-            Verdict::Fail => combined = Verdict::Fail,
+            Verdict::Fail => return Verdict::Fail,
+            Verdict::Inconclusive => combined = Verdict::Inconclusive,
             Verdict::Pass => {}
         }
     }
     combined
+}
+
+/// Shared help text for command-line acceptance tools.
+pub fn verdict_priority_note() -> &'static str {
+    tr!(
+        "Ein festgestellter Grenzwertverstoß ergibt auch bei weiteren nicht entscheidbaren Kriterien das Urteil Nicht bestanden (Exit 1).",
+        "A confirmed limit violation returns failed (exit 1) even if other criteria are inconclusive."
+    )
 }
 
 fn observe(channel: &Channel, settings: &ChannelProfile) -> Result<(Observation, Option<String>)> {

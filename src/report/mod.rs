@@ -86,7 +86,7 @@ pub fn export(data: &document::ReportData, path: &Path) -> Result<()> {
         bail!("{}", tr_fmt!("Unbekanntes Exportformat: {}", "Unknown export format: {}", path.display()));
     };
     if fmt == ExportFormat::Text {
-        std::fs::write(path, to_text(data))?;
+        crate::io::write_atomic(path, |temp| Ok(std::fs::write(temp, to_text(data))?))?;
         return Ok(());
     }
     let composed = document::compose(data)?;

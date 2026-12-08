@@ -32,8 +32,15 @@ pub fn params(ui: &mut egui::Ui, app: &mut App) {
             ),
         ) {
             let (b, sn) = (app.state.p.rainflow_bins, app.state.p.use_sn.then_some(app.state.p.sn));
-            if let Some(s) = primary(app) {
-                app.analyze("Rainflow", move || Ok(vec![fatigue::rainflow_analysis(&s, b, sn)]));
+            if let Some(data) = app.state.active_data() {
+                let dataset = data.ds.clone();
+                let index = app.state.primary;
+                app.analyze(tr!("Rainflow-Zählung", "Rainflow counting"), move || {
+                    let channel = dataset.channels.get(index).ok_or_else(|| {
+                        anyhow::anyhow!(tr!("Hauptkanal fehlt", "Primary channel not available"))
+                    })?;
+                    Ok(vec![fatigue::rainflow_channel_analysis(channel, b, sn)?])
+                });
             }
         }
     });
@@ -236,7 +243,7 @@ fn tacho_action(app: &mut App) {
             sample_rate_hz: s.fs,
         },
     ));
-    app.spawn(tr_fmt!("Drehzahl aus {}", "Rotational speed from {}", s.name), move || {
+    app.spawn_analysis(tr_fmt!("Drehzahl aus {}", "Rotational speed from {}", s.name), move || {
         let (t, rpm, out) = events::tacho_speed(&s, ppr, None)?;
         let channel = Channel {
             name: tr_fmt!("Drehzahl ({})", "Rotational speed ({})", s.name),
@@ -284,7 +291,7 @@ fn calc_action(app: &mut App) {
         );
         return;
     }
-    app.spawn(tr_fmt!("Kanalrechner {name}", "Channel calculator {name}"), move || {
+    app.spawn_analysis(tr_fmt!("Kanalrechner {name}", "Channel calculator {name}"), move || {
         let channel = calculator::compute(&ds, &f, &name, &unit)?;
         let mut out = AnalysisOutput::new(tr!("Kanalrechner", "Channel calculator"), format!("{name} = {f}"), channel.label());
         let fin: Vec<f64> = channel.values.iter().copied().filter(|v| v.is_finite()).collect();

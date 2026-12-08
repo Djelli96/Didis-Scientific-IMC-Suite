@@ -130,6 +130,9 @@ fn loaded_imc3(path: &Path, mut ds: Dataset, mut reports: Vec<imc::ChannelReport
 }
 
 fn is_probably_binary(bytes: &[u8]) -> bool {
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        return false;
+    }
     let sample = &bytes[..bytes.len().min(8192)];
     if sample.is_empty() {
         return false;

@@ -27,6 +27,11 @@ impl Cell {
 
 /// Wandelt ein Zellraster in eine [`RawTable`] um.
 pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
+    grid_to_table_with_columns(grid).map(|(table, _)| table)
+}
+
+/// Also return the source column indices that survived numeric-column filtering.
+pub(super) fn grid_to_table_with_columns(grid: &[Vec<Cell>]) -> anyhow::Result<(RawTable, Vec<usize>)> {
     let is_numeric_row = |row: &Vec<Cell>| {
         let n_num = row.iter().filter(|c| c.is_num()).count();
         let n_filled = row.iter().filter(|c| !matches!(c, Cell::Empty)).count();
@@ -121,8 +126,10 @@ pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
     let mut notes = Vec::new();
     let keep: Vec<bool> = columns.iter().map(|c| c.iter().any(|v| v.is_finite())).collect();
     let mut t = RawTable::default();
+    let mut retained_columns = Vec::new();
     for i in 0..width {
         if keep[i] {
+            retained_columns.push(i);
             t.headers.push(headers[i].clone());
             t.units.push(units[i].clone());
             t.columns.push(std::mem::take(&mut columns[i]));
@@ -143,7 +150,7 @@ pub fn grid_to_table(grid: &[Vec<Cell>]) -> anyhow::Result<RawTable> {
         ));
     }
     t.notes = notes;
-    Ok(t)
+    Ok((t, retained_columns))
 }
 
 fn looks_like_unit_row(row: &[Cell]) -> bool {

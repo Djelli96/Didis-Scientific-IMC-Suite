@@ -1,6 +1,7 @@
 //! Zustand der Oberfläche: geladene Dateien, Kanalauswahl, Parameter aller
 //! Auswertungen, aktuelle Ergebnisse und Berichtsinhalt.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -17,7 +18,7 @@ pub struct LoadedData {
     pub revision: Arc<()>,
     pub reports: Vec<ChannelReport>,
     /// Bei CSV/Excel: Rohtabelle, damit die Zeitspalte neu gewählt werden kann
-    pub table: Option<RawTable>,
+    pub table: Option<Arc<RawTable>>,
     pub table_cfg: TableConfig,
 }
 
@@ -244,6 +245,7 @@ pub struct AppState {
     /// Zähler, damit Diagramm-IDs/Texturen bei neuen Ergebnissen erneuert werden
     pub result_generation: u64,
     pub report: Vec<Arc<AnalysisOutput>>,
+    pub report_preview: Option<String>,
     pub meta: ReportMeta,
     pub include_sources: bool,
     pub include_plots: bool,
@@ -269,6 +271,7 @@ impl Default for AppState {
             results: vec![],
             result_generation: 0,
             report: vec![],
+            report_preview: None,
             meta: ReportMeta {
                 title: tr!("Messbericht", "Measurement report").into(),
                 date: chrono::Local::now().format(tr!("%d.%m.%Y", "%Y-%m-%d")).to_string(),
@@ -299,6 +302,38 @@ impl AppState {
         self.active.and_then(|i| self.files.get(i))
     }
 
+    fn reset_sample_rate(&mut self) {
+        self.fs_override_on = false;
+        self.fs_override = 1000.0;
+    }
+
+    pub fn select_file(&mut self, index: usize) {
+        if self.active != Some(index) {
+            self.active = Some(index);
+            self.primary = 0;
+            self.secondary = 1;
+            self.checked.clear();
+            self.p.curve_view.a = None;
+            self.p.curve_view.b = None;
+            self.reset_sample_rate();
+        }
+        self.sync_selection();
+    }
+
+    pub fn select_primary(&mut self, index: usize) {
+        if self.primary != index {
+            self.primary = index;
+            self.reset_sample_rate();
+        }
+    }
+
+    pub fn select_secondary(&mut self, index: usize) {
+        if self.secondary != index {
+            self.secondary = index;
+            self.reset_sample_rate();
+        }
+    }
+
     pub fn close_file(&mut self, index: usize) {
         self.files.remove(index);
         self.active = match self.active {
@@ -306,6 +341,7 @@ impl AppState {
                 self.primary = 0;
                 self.secondary = 1;
                 self.checked.clear();
+                self.reset_sample_rate();
                 self.files.len().checked_sub(1).map(|last| index.min(last))
             }
             Some(active) if active > index => Some(active - 1),
@@ -314,13 +350,71 @@ impl AppState {
         self.sync_selection();
     }
 
-    pub fn append_channel(&mut self, revision: &Arc<()>, channel: crate::data::Channel) -> bool {
-        let Some(data) = self.files.iter_mut().find(|data| Arc::ptr_eq(&data.revision, revision)) else {
-            return false;
-        };
+    pub fn append_channel(&mut self, revision: &Arc<()>, mut channel: crate::data::Channel) -> Option<String> {
+        let data = self.files.iter_mut().find(|data| Arc::ptr_eq(&data.revision, revision))?;
+        if data.ds.find(&channel.name).is_some() {
+            let base = channel.name.clone();
+            channel.name = (2..).map(|n| format!("{base} ({n})")).find(|name| data.ds.find(name).is_none())?;
+        }
+        let name = channel.name.clone();
         Arc::make_mut(&mut data.ds).channels.push(channel);
         self.sync_selection();
+        Some(name)
+    }
+
+    /// Applying a new table time base or removing channels can change indexes.
+    fn with_named_selection(&mut self, change: impl FnOnce(&mut LoadedData)) {
+        let Some(index) = self.active else { return };
+        let channels = &self.files[index].ds.channels;
+        let name = |index: usize| channels.get(index).map(|channel| channel.name.clone());
+        let primary = name(self.primary);
+        let secondary = name(self.secondary);
+        let checked: BTreeSet<_> = channels
+            .iter()
+            .zip(&self.checked)
+            .filter(|(_, included)| **included)
+            .map(|(channel, _)| channel.name.clone())
+            .collect();
+        change(&mut self.files[index]);
+        let channels = &self.files[index].ds.channels;
+        let find = |name: Option<&str>| name.and_then(|name| channels.iter().position(|channel| channel.name == name));
+        let new_primary = find(primary.as_deref());
+        let new_secondary = find(secondary.as_deref());
+        self.primary = new_primary.unwrap_or(0);
+        self.secondary = new_secondary.unwrap_or(channels.len());
+        self.checked = channels.iter().map(|channel| checked.contains(&channel.name)).collect();
+        if new_primary.is_none() || new_secondary.is_none() {
+            self.reset_sample_rate();
+        }
+        self.sync_selection();
+    }
+
+    pub fn apply_table(&mut self, revision: &Arc<()>, config: &TableConfig, dataset: Dataset) -> bool {
+        let Some(index) = self
+            .files
+            .iter()
+            .position(|data| Arc::ptr_eq(&data.revision, revision) && data.table_cfg == *config)
+        else {
+            return false;
+        };
+        let apply = move |data: &mut LoadedData| {
+            data.ds = Arc::new(dataset);
+            data.revision = Arc::new(());
+        };
+        if self.active == Some(index) {
+            self.with_named_selection(apply);
+            self.reset_sample_rate();
+        } else {
+            apply(&mut self.files[index]);
+        }
         true
+    }
+
+    pub fn remove_derived_channels(&mut self) {
+        self.with_named_selection(|data| {
+            Arc::make_mut(&mut data.ds).channels.retain(|channel| !channel.is_derived());
+            data.revision = Arc::new(());
+        });
     }
 
     pub fn dataset(&self) -> Option<Arc<Dataset>> {
@@ -341,7 +435,16 @@ impl AppState {
             d.ds.channels
                 .get(idx)
                 .ok_or_else(|| anyhow!(tr!("Kein Kanal ausgewählt", "No channel selected")))?;
-        Signal::from_channel(ch, self.fs_override())
+        let rate = if idx == self.primary { self.fs_override() } else { None };
+        let mut signal = Signal::from_channel(ch, rate)?;
+        if let Some(rate) = rate {
+            let note = tr_fmt!("Abtastrate manuell überschrieben: {rate} Hz", "Sample rate manually overridden: {rate} Hz");
+            signal.processing = Some(match signal.processing {
+                Some(processing) => format!("{processing}; {note}"),
+                None => note,
+            });
+        }
+        Ok(signal)
     }
 
     pub fn primary_signal(&self) -> Result<Signal> {
@@ -429,17 +532,69 @@ mod tests {
         state.close_file(0);
         assert_eq!(state.active, Some(0));
         assert_eq!(state.checked, vec![true]);
-        assert!(state.append_channel(&revision, channel.clone()));
-        assert!(state.append_channel(&revision, channel.clone()));
+        assert_eq!(state.append_channel(&revision, channel.clone()).as_deref(), Some("B (2)"));
+        assert_eq!(state.append_channel(&revision, channel.clone()).as_deref(), Some("B (3)"));
         assert_eq!(state.files[0].ds.channels.len(), 3);
         assert_eq!(state.files[1].ds.channels.len(), 1);
 
         state.files[0].revision = Arc::new(());
-        assert!(!state.append_channel(&revision, channel.clone()));
+        assert!(state.append_channel(&revision, channel.clone()).is_none());
         let revision = state.files[0].revision.clone();
         state.close_file(0);
-        assert!(!state.append_channel(&revision, channel));
+        assert!(state.append_channel(&revision, channel).is_none());
         assert_eq!(state.channel_names(), vec!["C"]);
         assert_eq!(state.checked, vec![false]);
+    }
+
+    #[test]
+    fn manual_sample_rate_is_scoped_to_the_current_channel_and_file() {
+        let mut file = file_with_channel("A");
+        Arc::make_mut(&mut file.ds).channels.push(file_with_channel("B").ds.channels[0].clone());
+        let mut state = AppState {
+            files: vec![file, file_with_channel("C")],
+            active: Some(0),
+            ..Default::default()
+        };
+        state.fs_override_on = true;
+        state.fs_override = 23.0;
+        let primary = state.primary_signal().unwrap();
+        assert_eq!(primary.fs, 23.0);
+        assert!(primary.processing.unwrap().contains("23"));
+        assert_eq!(state.secondary_signal().unwrap().fs, 1.0);
+        state.select_primary(1);
+        assert_eq!(state.fs_override(), None);
+        assert_eq!(state.primary_signal().unwrap().fs, 1.0);
+        state.fs_override_on = true;
+        state.select_file(1);
+        assert_eq!(state.fs_override(), None);
+    }
+
+    #[test]
+    fn applying_table_and_removing_channels_restore_selection_by_name() {
+        let mut file = file_with_channel("A");
+        let mut derived = file_with_channel("derived").ds.channels[0].clone();
+        derived.comment = "berechnet: test".into();
+        Arc::make_mut(&mut file.ds)
+            .channels
+            .extend([derived, file_with_channel("B").ds.channels[0].clone()]);
+        let mut state = AppState {
+            files: vec![file],
+            active: Some(0),
+            primary: 2,
+            secondary: 0,
+            checked: vec![false, true, true],
+            ..Default::default()
+        };
+        state.remove_derived_channels();
+        assert_eq!((state.primary, state.secondary), (1, 0));
+        assert_eq!(state.checked, vec![false, true]);
+        let original = state.files[0].revision.clone();
+        let config = state.files[0].table_cfg.clone();
+        let mut dataset = (*state.files[0].ds).clone();
+        dataset.channels.reverse();
+        assert!(state.apply_table(&original, &config, dataset.clone()));
+        assert!(!state.apply_table(&original, &config, dataset));
+        assert_eq!((state.primary, state.secondary), (0, 1));
+        assert_eq!(state.checked, vec![true, false]);
     }
 }

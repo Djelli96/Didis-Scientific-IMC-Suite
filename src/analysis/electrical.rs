@@ -415,8 +415,8 @@ pub fn ripple(sig: &Signal) -> AnalysisOutput {
     out
 }
 
-/// Einschaltstrom: Spitzenwert, Verhältnis zum stationären Scheitelwert und
-/// Abklingzeit (Perioden-Effektivwert bleibt innerhalb ±10 % des Endwerts).
+/// Einschaltstrom: Spitzenwert, Verhältnis zum stationären Pegel und
+/// Abklingzeit (Fenster-Effektivwert bleibt innerhalb ±10 % des Endwerts).
 pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
     let x = &sig.values;
     let n = x.len();
@@ -428,8 +428,13 @@ pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
         )
     );
     let tail = &x[n - (n / 5).max(2)..];
-    let f0 = f0.unwrap_or_else(|| fundamental(tail, sig.fs));
-    let win = if f0 > 0.0 { (sig.fs / f0).round() as usize } else { (0.01 * sig.fs) as usize }.max(2);
+    let i_ss = dsp::rms(tail);
+    let i_dc = dsp::mean(tail).abs();
+    let is_dc = i_dc > 0.9 * i_ss;
+    let mains = (!is_dc).then(|| f0.unwrap_or_else(|| fundamental(tail, sig.fs)));
+    let valid_mains = mains.filter(|frequency| (40.0..=70.0).contains(frequency));
+    let window_seconds = if is_dc { 0.020 } else { 1.0 / valid_mains.unwrap_or(50.0) };
+    let win = ((window_seconds * sig.fs).round() as usize).max(2);
     ensure!(
         win <= n / 4,
         tr!(
@@ -443,7 +448,6 @@ pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
         .enumerate()
         .map(|(k, c)| (sig.t0 + (k * win + win / 2) as f64 / sig.fs, dsp::rms(c)))
         .collect();
-    let i_ss = dsp::rms(tail);
     let (ipk_idx, _) = x
         .iter()
         .enumerate()
@@ -460,21 +464,23 @@ pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
         tr!("Einschaltstrom", "Inrush current"),
         sig.label(),
     );
-    let ratio = ipk.abs() / (2f64.sqrt() * i_ss);
+    let steady_reference = if is_dc { i_dc } else { 2f64.sqrt() * i_ss };
+    let ratio = if steady_reference > 0.0 { ipk.abs() / steady_reference } else { f64::NAN };
+    let ratio_label = if is_dc {
+        tr!("Verhältnis Spitze / stationärer Mittelwertbetrag", "Inrush peak / absolute steady-state mean")
+    } else {
+        tr!("Verhältnis Spitze / stationärer Scheitelwert", "Inrush peak / steady-state peak")
+    };
     out.tables.push(Table::key_values(
         tr!("Einschaltstrom", "Inrush current"),
         vec![
             (tr!("Spitzenwert", "Peak value"), ipk.into(), u),
             (tr!("Zeitpunkt Spitzenwert", "Time of peak"), t_pk.into(), "s"),
             (tr!("Stationärer Effektivwert (letzte 20 %)", "Steady-state RMS (last 20%)"), i_ss.into(), u),
-            (
-                tr!("Verhältnis Spitze / stationärer Scheitelwert", "Inrush peak / steady-state peak"),
-                ratio.into(),
-                "",
-            ),
+            (ratio_label, ratio.into(), ""),
             (tr!("Fensterlänge Effektivwert", "RMS window length"), (win as f64 / sig.fs).into(), "s"),
             (
-                tr!("Max. Perioden-Effektivwert", "Maximum per-cycle RMS"),
+                tr!("Max. Fenster-Effektivwert", "Maximum RMS per window"),
                 blocks.iter().map(|b| b.1).fold(0.0, f64::max).into(),
                 u,
             ),
@@ -489,11 +495,28 @@ pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
         ],
     ));
     out.summary.push(tr_fmt!(
-        "Einschaltspitze {} {u} = {}-facher stationärer Scheitelwert.",
-        "Inrush peak {} {u} = {} times the steady-state peak.",
+        "Einschaltspitze {} {u}, Verhältnis zum stationären Bezugswert: {}.",
+        "Inrush peak {} {u}, ratio to steady-state reference: {}.",
         fmt_num(ipk),
         fmt_num(ratio)
     ));
+    if is_dc {
+        out.summary.push(
+            tr!(
+                "Der stationäre Gleichanteil dominiert. Bezugswert ist der Mittelwertbetrag, Effektivwertfenster: 20 ms.",
+                "The steady-state DC component dominates. The reference is the absolute mean; RMS window: 20 ms."
+            )
+            .into(),
+        );
+    } else if valid_mains.is_none() {
+        out.summary.push(
+            tr!(
+                "Keine Netzfrequenz zwischen 40 und 70 Hz ermittelt oder vorgegeben; 50 Hz für das Effektivwertfenster verwendet.",
+                "No mains frequency between 40 and 70 Hz determined or specified; using 50 Hz for the RMS window."
+            )
+            .into(),
+        );
+    }
     out.plots.push(PlotSpec::xy(
         tr_fmt!("Einschaltvorgang – {}", "Switch-on transient – {}", sig.name),
         tr!("Zeit [s]", "Time [s]"),
@@ -502,11 +525,11 @@ pub fn inrush(sig: &Signal, f0: Option<f64>) -> Result<AnalysisOutput> {
     ));
     out.plots.push(
         PlotSpec::xy(
-            tr_fmt!("Perioden-Effektivwert – {}", "Per-cycle RMS – {}", sig.name),
+            tr_fmt!("Fenster-Effektivwert – {}", "RMS per window – {}", sig.name),
             tr!("Zeit [s]", "Time [s]"),
             tr_fmt!("Effektivwert [{u}]", "RMS [{u}]"),
             vec![Series::line(
-                tr!("RMS je Periode", "RMS per cycle"),
+                tr!("RMS je Fenster", "RMS per window"),
                 blocks.iter().map(|b| b.0).collect(),
                 blocks.iter().map(|b| b.1).collect(),
             )],
@@ -537,7 +560,24 @@ mod tests {
         }
         sig.values.resize(8, 1.0);
         assert!(inrush(&sig, None).is_ok());
-        assert!(inrush(&sig, Some(25.0)).is_err());
+        sig.fs = 1000.0;
+        assert!(inrush(&sig, Some(50.0)).is_err());
+    }
+
+    #[test]
+    fn inrush_dc_step_uses_mean_instead_of_sinusoidal_crest() {
+        let mut sig = Signal {
+            name: "DC".into(),
+            unit: "A".into(),
+            values: vec![2.0; 100],
+            fs: 1000.0,
+            t0: 0.0,
+            processing: None,
+        };
+        sig.values[5] = 10.0;
+        let result = inrush(&sig, None).unwrap();
+        assert_eq!(result.tables[0].rows[3][1], Value::Num(5.0));
+        assert_eq!(result.tables[0].rows[4][1], Value::Num(0.020));
     }
 
     #[test]

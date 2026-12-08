@@ -10,7 +10,7 @@
 
 use std::f64::consts::PI;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use num_complex::Complex64 as C;
 
 use crate::dsp::{
@@ -120,7 +120,25 @@ fn zone(v: f64, l: [f64; 3]) -> (&'static str, &'static str) {
 /// Schwinggeschwindigkeit in mm/s im Band [f1, f2] aus Beschleunigung oder Geschwindigkeit.
 pub fn velocity_mm_s(sig: &Signal, f1: f64, f2: f64) -> Result<Vec<f64>> {
     let (q, factor, _) = classify(&sig.unit);
+    ensure!(
+        sig.values.len() >= 4,
+        tr!(
+            "Die Schwinggeschwindigkeit benötigt mindestens vier Messwerte",
+            "Vibration velocity requires at least four samples"
+        )
+    );
+    ensure!(
+        sig.fs.is_finite() && sig.fs > 0.0 && f1.is_finite() && f2.is_finite(),
+        tr!("Ungültige Abtastrate oder Bandgrenze", "Invalid sample rate or band limit")
+    );
     let f2 = f2.min(sig.fs / 2.0 * 0.95);
+    ensure!(
+        f1 >= 0.0 && f1 < f2,
+        tr!(
+            "Das Frequenzband für die Schwinggeschwindigkeit ist nach der Nyquist-Begrenzung leer oder umgekehrt",
+            "The vibration velocity frequency band is empty or reversed after applying the Nyquist limit"
+        )
+    );
     match q {
         Quantity::Acceleration => {
             let a_si: Vec<f64> = sig.values.iter().map(|v| v * factor).collect();
@@ -506,5 +524,20 @@ mod tests {
         let v = velocity_mm_s(&sig, 10.0, 1000.0).unwrap();
         let rms = dsp::rms(&v[2000..18000]);
         assert!((rms - 11.036).abs() < 0.1, "rms = {rms}");
+    }
+    #[test]
+    fn velocity_rejects_empty_reversed_and_too_short_bands() {
+        let mut signal = Signal {
+            name: "Shaker".into(),
+            unit: "m/s²".into(),
+            values: vec![0.0; 8],
+            fs: 100.0,
+            t0: 0.0,
+            processing: None,
+        };
+        assert!(velocity_mm_s(&signal, 20.0, 10.0).is_err());
+        assert!(velocity_mm_s(&signal, 50.0, 100.0).is_err());
+        signal.values.truncate(3);
+        assert!(velocity_mm_s(&signal, 1.0, 10.0).is_err());
     }
 }

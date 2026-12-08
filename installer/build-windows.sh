@@ -51,11 +51,11 @@ fi
 binaries_dir="$target_dir/$target/release"
 stage_dir="$target_dir/installer/windows-$app_version"
 mkdir -p -- "$stage_dir"
-for exe in scientific_suite.exe imc-info.exe imc_convert.exe; do
+for exe in scientific_suite.exe imc-info.exe imc_convert.exe imc_test.exe imc_finalize.exe; do
     install -m 755 -- "$binaries_dir/$exe" "$stage_dir/$exe"
 done
 for doc in README.md LICENSE THIRD_PARTY_NOTICES.md docs/FORMAT_SUPPORT.md \
-    docs/VALIDATION_0.7.1.md docs/screenshots/01_daten.png \
+    docs/VALIDATION_0.7.1.md docs/STUDIO_TEST_HANDOFF.md docs/screenshots/01_daten.png \
     docs/screenshots/07_stromstoss.png docs/screenshots/08_powercurve.png; do
     install -D -m 644 -- "$repo_dir/$doc" "$stage_dir/$doc"
 done

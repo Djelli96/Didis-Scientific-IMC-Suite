@@ -118,22 +118,27 @@ impl ImcFile {
 
     /// Write any suite export format, chosen by filename extension.
     fn export(&self, outputfile: &str) -> PyResult<()> {
-        export::write_dataset(&self.dataset, Path::new(outputfile), &ExportOptions::default()).map_err(io_error)
+        let output = Path::new(outputfile);
+        export::ensure_output_is_not_source(&self.dataset.source, output).map_err(io_error)?;
+        export::write_dataset(&self.dataset, output, &ExportOptions::default()).map_err(io_error)
     }
 }
 
 fn write_text(dataset: &Dataset, path: &Path, delimiter: char) -> PyResult<()> {
-    let mut output = BufWriter::new(File::create(path).map_err(io_error)?);
-    export::write_delimited(
-        dataset,
-        &mut output,
-        &ExportOptions {
-            delimiter,
-            ..Default::default()
-        },
-    )
-    .map_err(io_error)?;
-    output.flush().map_err(io_error)
+    export::ensure_output_is_not_source(&dataset.source, path).map_err(io_error)?;
+    io::write_atomic(path, |temp| {
+        let mut output = BufWriter::new(File::create(temp)?);
+        export::write_delimited(
+            dataset,
+            &mut output,
+            &ExportOptions {
+                delimiter,
+                ..Default::default()
+            },
+        )?;
+        Ok(output.flush()?)
+    })
+    .map_err(io_error)
 }
 
 #[pymodule]

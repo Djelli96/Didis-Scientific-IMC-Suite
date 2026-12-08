@@ -463,5 +463,6 @@ pub fn render(data: &ReportData, composed: &Composed) -> Result<Vec<u8>> {
 
 pub fn export(data: &ReportData, composed: &Composed, path: &Path) -> Result<()> {
     let bytes = render(data, composed)?;
-    std::fs::write(path, bytes).with_context(|| tr_fmt!("PDF '{}' konnte nicht geschrieben werden", "Could not write PDF file '{}'", path.display()))
+    crate::io::write_atomic(path, |temp| Ok(std::fs::write(temp, bytes)?))
+        .with_context(|| tr_fmt!("PDF '{}' konnte nicht geschrieben werden", "Could not write PDF file '{}'", path.display()))
 }

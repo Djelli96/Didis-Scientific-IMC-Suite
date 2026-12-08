@@ -363,8 +363,14 @@ fn filter_action(app: &mut App) {
         );
     }
     let spec = app.state.p.filter.clone();
-    app.spawn(format!("Filter {}", ch.name), move || {
-        let (channel, result) = filter_channel(&ch, fs, &spec)?;
+    let overridden = app.state.fs_override().is_some();
+    app.spawn_analysis(tr_fmt!("Filter {}", "Filter {}", ch.name), move || {
+        let (channel, mut result) = filter_channel(&ch, fs, &spec)?;
+        if overridden {
+            result
+                .summary
+                .push(tr_fmt!("Abtastrate manuell überschrieben: {fs} Hz", "Sample rate manually overridden: {fs} Hz"));
+        }
         Ok(Output::NewChannel {
             revision,
             channel,
@@ -390,7 +396,7 @@ fn resampling_action(app: &mut App) {
         rate_hz: app.state.p.resample_rate_hz,
         max_gap_s: (app.state.p.resample_max_gap_s > 0.0).then_some(app.state.p.resample_max_gap_s),
     };
-    app.spawn(tr!("Zeitgitter umrechnen", "Resampling time grid"), move || {
+    app.spawn_analysis(tr!("Zeitgitter umrechnen", "Resampling time grid"), move || {
         let Some(source) = dataset.channels.get(primary) else {
             anyhow::bail!(tr!("Hauptkanal fehlt", "Primary channel not available"));
         };

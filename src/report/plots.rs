@@ -504,16 +504,34 @@ fn colorbar(area: &Area, zmin: f64, zmax: f64, label: &str, stops: &[(u8, u8, u8
     Ok(())
 }
 
+fn box_has_data(stats: &BoxStats) -> bool {
+    stats.min.is_finite() && stats.max.is_finite()
+}
+
 fn draw_boxes(root: &Area, title: &str, y_label: &str, items: &[(String, BoxStats)]) -> Result<()> {
     if items.is_empty() {
         return empty(root, title);
     }
-    let Some((lo, hi)) = finite_range(items.iter().flat_map(|(_, b)| [b.min, b.max, b.whisker_lo, b.whisker_hi])) else {
+    let Some((lo, hi)) = finite_range(
+        items
+            .iter()
+            .filter(|(_, b)| box_has_data(b))
+            .flat_map(|(_, b)| [b.min, b.max, b.whisker_lo, b.whisker_hi]),
+    ) else {
         return empty(root, title);
     };
     let (y0, y1) = pad(lo, hi, 0.08);
     let n = items.len();
-    let names: Vec<String> = items.iter().map(|i| i.0.clone()).collect();
+    let names: Vec<String> = items
+        .iter()
+        .map(|(name, stats)| {
+            if box_has_data(stats) {
+                name.clone()
+            } else {
+                tr_fmt!("{name}: keine Daten", "{name}: no data")
+            }
+        })
+        .collect();
     let mut chart = ChartBuilder::on(root)
         .caption(title, (FONT, 27))
         .margin(18)
@@ -536,6 +554,9 @@ fn draw_boxes(root: &Area, title: &str, y_label: &str, items: &[(String, BoxStat
         .draw()
         .map_err(e)?;
     for (i, (_, b)) in items.iter().enumerate() {
+        if !box_has_data(b) {
+            continue;
+        }
         let c = PALETTE[i % PALETTE.len()];
         let x = i as f64;
         let hw = 0.3;
@@ -555,9 +576,11 @@ fn draw_boxes(root: &Area, title: &str, y_label: &str, items: &[(String, BoxStat
         chart
             .draw_series(lines.into_iter().map(|l| PathElement::new(l, BLACK.stroke_width(2))))
             .map_err(e)?;
-        chart
-            .draw_series(std::iter::once(TriangleMarker::new((x, b.mean), 7, RGBColor(200, 30, 30).filled())))
-            .map_err(e)?;
+        if b.mean.is_finite() {
+            chart
+                .draw_series(std::iter::once(TriangleMarker::new((x, b.mean), 7, RGBColor(200, 30, 30).filled())))
+                .map_err(e)?;
+        }
         // Ausreißerbereich (Min/Max außerhalb der Whisker)
         let out: Vec<f64> = [b.min, b.max].into_iter().filter(|v| *v < b.whisker_lo || *v > b.whisker_hi).collect();
         chart
@@ -741,4 +764,18 @@ mod tests {
             }
         }
     }
+}
+#[test]
+fn box_plot_omits_channel_with_no_finite_samples() {
+    let stats = crate::analysis::statistics::describe(&[f64::NAN], 0.95);
+    let missing = stats.box_stats(&[]);
+    assert!(!box_has_data(&missing));
+    let zero = crate::analysis::statistics::describe(&[0.0, 0.0], 0.95).box_stats(&[0.0, 0.0]);
+    assert!(box_has_data(&zero));
+    let spec = PlotSpec::Boxes {
+        title: "Test".into(),
+        y_label: "V".into(),
+        items: vec![("missing".into(), missing), ("zero".into(), zero)],
+    };
+    assert!(render_rgb(&spec, 440, 320).is_ok());
 }

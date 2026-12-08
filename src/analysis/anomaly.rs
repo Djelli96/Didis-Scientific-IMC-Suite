@@ -214,18 +214,22 @@ pub fn lof(x: &[f64], k: usize, contamination: f64) -> Vec<usize> {
 }
 
 fn top_fraction(scores: &[f64], contamination: f64) -> Vec<usize> {
-    let n = scores.len();
+    let mut ranked = crate::dsp::finite(scores);
+    let n = ranked.len();
     let k = ((n as f64 * contamination).round() as usize).min(n);
     if k == 0 {
         return vec![];
     }
-    let mut idx: Vec<usize> = (0..n).collect();
-    idx.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
-    let thr = scores[idx[k - 1]];
-    // Gleichstände an der Schwelle nicht willkürlich trennen
-    let mut out: Vec<usize> = (0..n).filter(|&i| scores[i] > thr || (scores[i] == thr && idx[..k].contains(&i))).collect();
-    out.sort_unstable();
-    out
+    let (_, threshold, _) = ranked.select_nth_unstable_by(k - 1, |a, b| b.total_cmp(a));
+    let threshold = *threshold;
+    let (lower, upper, _) = ranked.select_nth_unstable_by(n / 2, f64::total_cmp);
+    let median = if n.is_multiple_of(2) {
+        upper.midpoint(lower.iter().copied().max_by(f64::total_cmp).unwrap_or(*upper))
+    } else {
+        *upper
+    };
+    let flagged = scores.iter().map(|score| score.is_finite() && *score >= threshold && *score > median);
+    flagged.enumerate().filter_map(|(index, is_outlier)| is_outlier.then_some(index)).collect()
 }
 
 pub fn anomaly_analysis(sig: &Signal, contamination: f64) -> AnalysisOutput {
@@ -278,8 +282,8 @@ pub fn anomaly_analysis(sig: &Signal, contamination: f64) -> AnalysisOutput {
         ]);
     }
     out.tables.push(t.with_note(tr_fmt!(
-        "Isolation Forest und LOF markieren per Definition den Anteil {:.1} % (Kontamination).",
-        "Isolation Forest and LOF flag {:.1}% of samples by design (contamination).",
+        "Isolation Forest und LOF verwenden {:.1} % als Zielanteil. Gleichstände bleiben zusammen; Werte am oder unter dem Median werden nicht markiert.",
+        "Isolation Forest and LOF target {:.1}%. Ties stay together; scores at or below the median are not flagged.",
         contamination * 100.0
     )));
     let robust = &methods[1].1;
@@ -319,5 +323,10 @@ mod tests {
         assert_eq!(lo, vec![100, 300]);
         let isf = isolation_forest(&x, 0.004);
         assert_eq!(isf, vec![100, 300]);
+    }
+    #[test]
+    fn outlier_threshold_keeps_ties_and_rejects_constant_scores() {
+        assert!(lof(&[0.0; 1000], 20, 0.01).is_empty());
+        assert_eq!(top_fraction(&[0.0, 0.0, 0.0, 3.0, 3.0], 0.2), [3, 4]);
     }
 }

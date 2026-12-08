@@ -38,6 +38,10 @@ struct Header {
 }
 
 pub fn write_dataset(dataset: &Dataset, path: &Path) -> Result<()> {
+    super::write_atomic(path, |temp| write_dataset_to(dataset, temp))
+}
+
+fn write_dataset_to(dataset: &Dataset, path: &Path) -> Result<()> {
     super::export::validate_dataset(dataset)?;
     let mut skeleton = dataset.clone();
     let lengths = skeleton.channels.iter().map(Channel::len).collect();

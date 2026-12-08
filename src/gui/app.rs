@@ -19,8 +19,10 @@ pub struct App {
     pub state: AppState,
     pub worker: Worker,
     pub textures: Textures,
+    pub(super) curve_cache: super::curve::CurveCache,
     pub ctx: egui::Context,
     show_log: bool,
+    last_analysis_job: Option<u64>,
     acceptance: super::acceptance::AcceptanceDialog,
     preview: super::preview::PreviewDialog,
     import_selection: Option<super::selective_import::ImportDialog>,
@@ -54,8 +56,10 @@ impl App {
             state,
             worker: Worker::default(),
             textures: Textures::default(),
+            curve_cache: Default::default(),
             ctx,
             show_log: false,
+            last_analysis_job: None,
             acceptance: Default::default(),
             preview: Default::default(),
             import_selection: None,
@@ -68,7 +72,13 @@ impl App {
 
     /// Startet eine Analyse im Hintergrund; Ergebnis erscheint im Ergebnisbereich.
     pub fn analyze(&mut self, title: impl Into<String>, job: impl FnOnce() -> Result<Vec<AnalysisOutput>> + Send + 'static) {
-        self.worker.spawn(&self.ctx, title, move || job().map(Output::Results));
+        let Some(data) = self.state.active_data() else { return };
+        let revision = data.revision.clone();
+        self.spawn_analysis(title, move || Ok(Output::Results { revision, items: job()? }));
+    }
+
+    pub fn spawn_analysis(&mut self, title: impl Into<String>, job: impl FnOnce() -> Result<Output> + Send + 'static) {
+        self.last_analysis_job = Some(self.worker.spawn(&self.ctx, title, job));
     }
 
     pub fn spawn(&mut self, title: impl Into<String>, job: impl FnOnce() -> Result<Output> + Send + 'static) {
@@ -129,7 +139,7 @@ impl App {
                         ds: Arc::new(ds),
                         revision: Arc::new(()),
                         reports: vec![],
-                        table: Some(t),
+                        table: Some(Arc::new(t)),
                         table_cfg: cfg,
                     }
                 }
@@ -192,7 +202,10 @@ impl App {
                         self.import_selection = Some(super::selective_import::ImportDialog::new(path, rows));
                     }
                 }
-                Ok(Output::Results(r)) => {
+                Ok(Output::Results { revision, items: r }) => {
+                    if !self.accepts_analysis(f.job_id, &revision) {
+                        continue;
+                    }
                     let n = r.len();
                     self.state.set_results(r);
                     self.textures.clear();
@@ -231,16 +244,16 @@ impl App {
                         self.state.log(LogLevel::Warn, n.clone());
                     }
                     self.state.files.push(*d);
-                    self.state.active = Some(self.state.files.len() - 1);
-                    self.state.primary = 0;
-                    self.state.secondary = 1;
-                    self.state.checked.clear();
-                    self.state.sync_selection();
+                    self.state.select_file(self.state.files.len() - 1);
                     self.state.tab = Tab::Data;
                 }
+                Ok(Output::TableConverted { revision, config, dataset }) => {
+                    if self.state.apply_table(&revision, &config, *dataset) {
+                        self.state.log(LogLevel::Info, tr!("Tabellenzeitachse übernommen", "Applied table time axis"));
+                    }
+                }
                 Ok(Output::NewChannel { revision, channel, result }) => {
-                    let name = channel.name.clone();
-                    if !self.state.append_channel(&revision, channel) {
+                    let Some(name) = self.state.append_channel(&revision, channel) else {
                         self.state.log(
                             LogLevel::Warn,
                             tr_fmt!(
@@ -250,14 +263,17 @@ impl App {
                             ),
                         );
                         continue;
-                    }
+                    };
                     self.state
                         .log(LogLevel::Info, tr_fmt!("Neuer Kanal „{name}“ angelegt{took}", "Created channel “{name}”{took}"));
-                    if let Some(r) = result {
+                    if let Some(r) = result
+                        && self.accepts_analysis(f.job_id, &revision)
+                    {
                         self.state.set_results(vec![r]);
                         self.textures.clear();
                     }
                 }
+                Ok(Output::ReportPreview(text)) => self.state.report_preview = Some(text),
                 Ok(Output::Exported(p)) => {
                     self.acceptance.finished_export(&f.title, &p);
                     self.state.log(LogLevel::Info, tr_fmt!("Gespeichert{took}: {}", "Saved{took}: {}", p.display()));
@@ -273,6 +289,10 @@ impl App {
                 }
             }
         }
+    }
+
+    fn accepts_analysis(&self, job_id: u64, revision: &Arc<()>) -> bool {
+        is_current_analysis(self.last_analysis_job, self.state.active_data().map(|data| &data.revision), job_id, revision)
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -400,6 +420,7 @@ impl App {
         let st = &mut self.state;
         ui.strong(tr!("MESSUNGEN", "MEASUREMENTS"));
         let mut close = None;
+        let mut select = None;
         egui::ScrollArea::vertical().id_salt("measurement-list").max_height(140.0).show(ui, |ui| {
             for (i, file) in st.files.iter().enumerate() {
                 let name = file.ds.source.file_name().unwrap_or_default().to_string_lossy();
@@ -410,12 +431,7 @@ impl App {
                         .clicked()
                         && st.active != Some(i)
                     {
-                        st.active = Some(i);
-                        st.primary = 0;
-                        st.secondary = 1;
-                        st.checked.clear();
-                        st.p.curve_view.a = None;
-                        st.p.curve_view.b = None;
+                        select = Some(i);
                     }
                     if ui.small_button("×").on_hover_text(tr!("Schließen", "Close")).clicked() {
                         close = Some(i);
@@ -423,6 +439,9 @@ impl App {
                 });
             }
         });
+        if let Some(i) = select {
+            st.select_file(i);
+        }
         if let Some(i) = close {
             st.close_file(i);
         }
@@ -476,7 +495,7 @@ impl App {
                                     .on_hover_text(format!("{}\n{}", ch.label(), ch.comment))
                                     .clicked()
                                 {
-                                    st.primary = i;
+                                    st.select_primary(i);
                                     st.checked.fill(false);
                                     if let Some(c) = st.checked.get_mut(i) {
                                         *c = true;
@@ -487,7 +506,7 @@ impl App {
                                     .on_hover_text(tr!("Als X-/Zweitkanal verwenden", "Use as X/secondary channel"))
                                     .clicked()
                                 {
-                                    st.secondary = i;
+                                    st.select_secondary(i);
                                 }
                             });
                         }
@@ -531,6 +550,10 @@ impl App {
             });
         }
     }
+}
+
+fn is_current_analysis(latest: Option<u64>, current_revision: Option<&Arc<()>>, id: u64, revision: &Arc<()>) -> bool {
+    latest == Some(id) && current_revision.is_some_and(|current| Arc::ptr_eq(current, revision))
 }
 
 impl eframe::App for App {
@@ -643,5 +666,20 @@ impl eframe::App for App {
         // Nur mit SUITE_SCREENSHOTS: automatische Bildschirmfotos für die Doku
         let ctx = ui.ctx().clone();
         super::showcase::tick(self, &ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_only_the_latest_analysis_for_the_active_revision() {
+        let active = Arc::new(());
+        let other = Arc::new(());
+        assert!(is_current_analysis(Some(8), Some(&active), 8, &active));
+        assert!(!is_current_analysis(Some(8), Some(&active), 7, &active));
+        assert!(!is_current_analysis(Some(8), Some(&active), 8, &other));
+        assert!(!is_current_analysis(Some(8), None, 8, &active));
     }
 }

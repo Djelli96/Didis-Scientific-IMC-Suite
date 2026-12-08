@@ -215,7 +215,7 @@ fn velocity_channel(app: &mut App) {
     if source_grid.is_none_or(|(dx, x0, len)| dx != 1.0 / s.fs || x0 != s.t0 || len != s.values.len()) {
         metadata.segments.clear();
     }
-    app.spawn(tr_fmt!("Geschwindigkeit aus {}", "Velocity from {}", s.name), move || {
+    app.spawn_analysis(tr_fmt!("Geschwindigkeit aus {}", "Velocity from {}", s.name), move || {
         let v = norms::velocity_mm_s(&s, f1, f2)?;
         let channel = Channel {
             name: format!("{} v", s.name),

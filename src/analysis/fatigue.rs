@@ -430,15 +430,57 @@ pub fn damage(cycles: &[Cycle], sn: &SnCurve) -> f64 {
 }
 
 pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> AnalysisOutput {
-    let cycles = rainflow(&sig.values);
-    let u = sig.unit.as_str();
+    rainflow_report(
+        &sig.name,
+        &sig.unit,
+        sig.label(),
+        sig.duration(),
+        sig.values.split(|sample| !sample.is_finite()),
+        n_bins,
+        sn,
+    )
+}
+
+/// Analyze acquired values without bridging NaN or known acquisition gaps.
+pub fn rainflow_channel_analysis(channel: &Channel, n_bins: usize, sn: Option<SnCurve>) -> Result<AnalysisOutput> {
+    let cuts = acquisition_cuts(channel)?;
+    let runs = cuts
+        .windows(2)
+        .flat_map(|edge| channel.values[edge[0]..edge[1]].split(|value| !value.is_finite()));
+    Ok(rainflow_report(
+        &channel.name,
+        &channel.unit,
+        channel.label(),
+        if channel.x_is_time { channel.duration() } else { 0.0 },
+        runs,
+        n_bins,
+        sn,
+    ))
+}
+
+fn rainflow_report<'a>(
+    name: &str,
+    u: &str,
+    label: String,
+    duration: f64,
+    runs: impl Iterator<Item = &'a [f64]>,
+    n_bins: usize,
+    sn: Option<SnCurve>,
+) -> AnalysisOutput {
+    let mut cycles = Vec::new();
+    let mut reversals = 0;
+    for run in runs {
+        let points = turning_points(run);
+        reversals += points.len();
+        cycles.extend(count_reversals(points));
+    }
     let n_bins = n_bins.clamp(4, 200);
     let total: f64 = cycles.iter().map(|c| c.count).sum();
     let max_range = cycles.iter().map(|c| c.range).fold(0.0, f64::max);
     let mut out = AnalysisOutput::new(
         tr!("Betriebsfestigkeit", "Fatigue"),
         tr!("Rainflow-Zählung (ASTM E1049)", "Rainflow counting (ASTM E1049)"),
-        sig.label(),
+        label,
     );
 
     // Kollektiv: Schwingbreiten-Klassen
@@ -458,7 +500,7 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
     }
 
     let mut rows = vec![
-        (tr!("Umkehrpunkte", "Reversals"), turning_points(&sig.values).len().into(), ""),
+        (tr!("Umkehrpunkte", "Reversals"), reversals.into(), ""),
         (tr!("Schwingspiele gesamt", "Total cycles"), total.into(), ""),
         (
             tr!("davon Halbzyklen", "Of which half cycles"),
@@ -486,7 +528,7 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
             "",
         ));
         rows.push((tr!("Schadensäquivalente Schwingbreite", "Damage-equivalent range"), s_eq.into(), u));
-        let hours = sig.duration() / 3600.0;
+        let hours = duration / 3600.0;
         if d > 0.0 && hours > 0.0 {
             rows.push((tr!("Rechnerische Lebensdauer", "Estimated fatigue life"), (hours / d).into(), "h"));
         }
@@ -523,7 +565,7 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
     );
 
     out.plots.push(PlotSpec::xy(
-        tr_fmt!("Schwingbreiten-Histogramm – {}", "Cycle range histogram – {}", sig.name),
+        tr_fmt!("Schwingbreiten-Histogramm – {name}", "Cycle range histogram – {name}"),
         tr_fmt!("Schwingbreite [{u}]", "Cycle range [{u}]"),
         tr!("Schwingspiele", "Cycles"),
         vec![Series::line(tr!("Schwingspiele", "Cycles"), centers.clone(), counts.clone()).with_style(SeriesStyle::Bars)],
@@ -532,7 +574,7 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
     let (cx, cy): (Vec<f64>, Vec<f64>) = cum.iter().zip(&centers).filter(|(c, _)| **c > 0.0).map(|(c, s)| (*c, *s)).unzip();
     out.plots.push(
         PlotSpec::xy(
-            tr_fmt!("Lastkollektiv – {}", "Load spectrum – {}", sig.name),
+            tr_fmt!("Lastkollektiv – {name}", "Load spectrum – {name}"),
             tr!("Summenhäufigkeit", "Cumulative count"),
             tr_fmt!("Schwingbreite [{u}]", "Cycle range [{u}]"),
             vec![Series::line(tr!("Kollektiv", "Load spectrum"), cx, cy)],
@@ -554,7 +596,7 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
             z[i.0][i.1] += c.count;
         }
         out.plots.push(PlotSpec::Heatmap {
-            title: tr_fmt!("Rainflow-Matrix – {}", "Rainflow matrix – {}", sig.name),
+            title: tr_fmt!("Rainflow-Matrix – {name}", "Rainflow matrix – {name}"),
             x_label: tr_fmt!("Mittelwert [{u}]", "Mean [{u}]"),
             y_label: tr_fmt!("Schwingbreite [{u}]", "Cycle range [{u}]"),
             z_label: tr!("Schwingspiele", "Cycles").into(),
@@ -580,6 +622,21 @@ pub fn rainflow_analysis(sig: &Signal, n_bins: usize, sn: Option<SnCurve>) -> An
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classic_rainflow_does_not_count_across_missing_values() {
+        let signal = Signal {
+            name: "Load".into(),
+            unit: "N".into(),
+            values: vec![0.0, 5.0, 0.0, f64::NAN, 10.0, 15.0, 10.0],
+            fs: 1.0,
+            t0: 0.0,
+            processing: None,
+        };
+        let report = rainflow_analysis(&signal, 10, None);
+        assert_eq!(report.tables[0].rows[1][1], crate::report::Value::Num(2.0));
+        assert_eq!(report.tables[0].rows[3][1], crate::report::Value::Num(5.0));
+    }
 
     #[test]
     fn astm_example() {

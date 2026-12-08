@@ -214,34 +214,45 @@ fn build_channel(
         let dx_file = cd.map(|v| v.dx).unwrap_or(0.0);
         let unit_file = cd.map(|v| v.unit.trim().to_string()).unwrap_or_default();
         let time_scale = units::time_unit_to_seconds(&unit_file).or_else(|| unit_file.is_empty().then_some(1.0));
-        let valid_dx = dx_file.is_finite() && dx_file > 0.0;
+        let dx = dx_file * time_scale.unwrap_or(1.0);
+        let valid_dx = dx.is_finite() && dx > 0.0;
         if !valid_dx {
-            warnings.push(format!("Channel '{name}': missing or invalid sampling interval; set sample rate manually"));
-        }
-        let dx = if valid_dx { dx_file } else { 1.0 } * time_scale.unwrap_or(1.0);
-        let is_time = time_scale.is_some() && valid_dx;
-        let axis_unit = if is_time { "s".to_owned() } else { unit_file.clone() };
-        for segment in &mut metadata.segments {
-            segment.x0 *= time_scale.unwrap_or(1.0);
-        }
-        let x0 = metadata
-            .segments
-            .first()
-            .map(|s| s.x0)
-            .or(cd.and_then(|c| c.x0).map(|v| v * time_scale.unwrap_or(1.0)))
-            .unwrap_or(0.0);
-        let axis = if metadata.segments.len() <= 1 {
-            XAxis::Uniform { dx, x0 }
+            warnings.push(tr_fmt!(
+                "Kanal '{name}': Abtastintervall fehlt oder ist ungültig; X-Achse zeigt Stichprobenindizes.",
+                "Channel '{name}': missing or invalid sampling interval; X axis shows sample indices."
+            ));
+            (XAxis::Uniform { dx: 1.0, x0: 0.0 }, false, String::new(), unit_file, dx_file)
         } else {
-            let mut xvalues = Vec::with_capacity(values.len());
-            for segment in &metadata.segments {
-                let start = segment.x0 + if is_time { segment.add_time - first_add_time } else { 0.0 };
-                xvalues.extend((0..segment.len).map(|i| start + i as f64 * dx));
+            if unit_file.is_empty() {
+                warnings.push(tr_fmt!(
+                    "Kanal '{name}': Zeiteinheit fehlt, Sekunden angenommen.",
+                    "Channel '{name}': time unit is missing; seconds assumed."
+                ));
             }
-            let contiguous = xvalues.iter().enumerate().all(|(i, x)| (*x - (x0 + i as f64 * dx)).abs() <= dx.abs() * 1e-8);
-            if contiguous { XAxis::Uniform { dx, x0 } } else { XAxis::Explicit(xvalues) }
-        };
-        (axis, is_time, axis_unit, unit_file, dx_file)
+            let is_time = time_scale.is_some();
+            let axis_unit = if is_time { "s".to_owned() } else { unit_file.clone() };
+            for segment in &mut metadata.segments {
+                segment.x0 *= time_scale.unwrap_or(1.0);
+            }
+            let x0 = metadata
+                .segments
+                .first()
+                .map(|s| s.x0)
+                .or(cd.and_then(|c| c.x0).map(|v| v * time_scale.unwrap_or(1.0)))
+                .unwrap_or(0.0);
+            let axis = if metadata.segments.len() <= 1 {
+                XAxis::Uniform { dx, x0 }
+            } else {
+                let mut xvalues = Vec::with_capacity(values.len());
+                for segment in &metadata.segments {
+                    let start = segment.x0 + if is_time { segment.add_time - first_add_time } else { 0.0 };
+                    xvalues.extend((0..segment.len).map(|i| start + i as f64 * dx));
+                }
+                let contiguous = xvalues.iter().enumerate().all(|(i, x)| (*x - (x0 + i as f64 * dx)).abs() <= dx.abs() * 1e-8);
+                if contiguous { XAxis::Uniform { dx, x0 } } else { XAxis::Explicit(xvalues) }
+            };
+            (axis, is_time, axis_unit, unit_file, dx_file)
+        }
     };
     let ch = Channel {
         name: name.into(),
@@ -416,6 +427,78 @@ mod tests {
         assert_eq!(ds.channels[0].x_values(), vec![-1.0, 0.0, 9.0, 10.0]);
         assert_eq!(ds.channels[0].metadata.trigger_time.as_deref(), Some("2026-01-01T00:00:00.500Z"));
         assert_eq!(ds.channels[0].metadata.segments[1].start, 2);
+    }
+
+    #[test]
+    fn invalid_interval_uses_unscaled_sample_indices_and_absent_unit_warns() {
+        let mut out = start(1, 1);
+        key(&mut out, "CD", 1, b"0,1,2,ms");
+        key(&mut out, "CC", 1, b"1,1");
+        key(&mut out, "CP", 1, b"1,2,4,16,0,0,1,0");
+        key(&mut out, "Cb", 1, b"2,0,1,1,0,4,0,4,0,-1,1,,1,1,4,4,0,4,0,-2,11,");
+        samples(&mut out, &[1, 0, 2, 0, 3, 0, 4, 0]);
+        let (invalid, _) = read_bytes(&out).unwrap();
+        let channel = &invalid.channels[0];
+        assert_eq!(channel.x_values(), [0.0, 1.0, 2.0, 3.0]);
+        assert!(!channel.x_is_time);
+        assert!(channel.x_unit.is_empty());
+        assert_eq!(channel.metadata.segments[0].x0, -1.0);
+        assert_eq!(channel.metadata.segments[1].x0, -2.0);
+        assert!(!invalid.metadata.import_warnings.is_empty());
+
+        let missing_unit = ImcBuilder::new()
+            .channel(TestChannel {
+                x_unit: String::new(),
+                data: TestData::I16(vec![1, 2]),
+                ..Default::default()
+            })
+            .build();
+        let (missing, _) = read_bytes(&missing_unit).unwrap();
+        assert_eq!(missing.channels[0].x_values(), [0.0, 0.001]);
+        assert!(missing.channels[0].x_is_time);
+        assert!(
+            missing
+                .metadata
+                .import_warnings
+                .iter()
+                .any(|message| message.contains("Sekunden angenommen") || message.contains("seconds assumed"))
+        );
+    }
+
+    #[test]
+    fn raw_origin_and_segmented_file_warnings_are_stable_across_reimports() {
+        use crate::data::Segment;
+        use crate::io::raw_export::encode_dataset;
+        let source = ImcBuilder::new()
+            .channel(TestChannel {
+                data: TestData::I16(vec![1, 2, 3, 4]),
+                ..Default::default()
+            })
+            .build();
+        let (mut original, _) = read_bytes(&source).unwrap();
+        original.channels[0].metadata.segments = vec![
+            Segment {
+                start: 0,
+                len: 2,
+                x0: 0.0,
+                add_time: 0.0,
+            },
+            Segment {
+                start: 2,
+                len: 2,
+                x0: 0.002,
+                add_time: 0.0,
+            },
+        ];
+        let (first, _) = read_bytes(&encode_dataset(&original).unwrap()).unwrap();
+        let (second, _) = read_bytes(&encode_dataset(&first).unwrap()).unwrap();
+        for result in [&first, &second] {
+            assert_eq!(result.metadata.properties["imc_origin_generator"], "ScientificSuite");
+            assert_eq!(result.metadata.properties["imc_origin_flag"], "0");
+            assert_eq!(result.metadata.origin, original.metadata.origin);
+            assert_eq!(result.channels[0].metadata.segments.len(), 2);
+            assert!(result.metadata.import_warnings.is_empty(), "{:?}", result.metadata.import_warnings);
+        }
     }
 
     #[test]

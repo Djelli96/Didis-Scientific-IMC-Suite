@@ -18,7 +18,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         .id_salt("measurement-workspace")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let mut ds = app.state.files[active].ds.clone();
+            let ds = app.state.files[active].ds.clone();
+            app.curve_cache.select_dataset(&ds);
             ui.horizontal(|ui| {
                 ui.heading(ds.source.file_name().unwrap_or_default().to_string_lossy());
                 ui.weak(format!("{} · {} {}", ds.format, ds.channels.len(), tr!("Kanäle", "channels")));
@@ -27,19 +28,20 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             curve::toolbar(ui, &mut p.curve_view, &mut p.show_measured_peak, &mut p.peak_in_view);
             ui.add_space(6.0);
             let selected = app.state.checked_indices();
-            let mut groups: Vec<Vec<&Channel>> = Vec::new();
+            let mut groups = Vec::<Vec<curve::PlotChannel<'_>>>::new();
             for &i in selected.iter().take(32) {
                 let Some(ch) = ds.channels.get(i) else {
                     continue;
                 };
+                let plot_channel = (ch, app.curve_cache.points(i, ch));
                 if app.state.p.curve_view.overlay
                     && let Some(group) = groups
                         .iter_mut()
-                        .find(|g| g[0].unit == ch.unit && g[0].x_unit == ch.x_unit && g[0].x_is_time == ch.x_is_time)
+                        .find(|g| g[0].0.unit == ch.unit && g[0].0.x_unit == ch.x_unit && g[0].0.x_is_time == ch.x_is_time)
                 {
-                    group.push(ch);
+                    group.push(plot_channel);
                 } else {
-                    groups.push(vec![ch]);
+                    groups.push(vec![plot_channel]);
                 }
             }
             let height = if groups.len() == 1 {
@@ -49,13 +51,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             };
             for (i, channels) in groups.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.strong(channels.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(" · "));
+                    ui.strong(channels.iter().map(|(channel, _)| channel.name.as_str()).collect::<Vec<_>>().join(" · "));
                 });
                 let p = &mut app.state.p;
                 curve::show(
                     ui,
                     channels,
-                    &format!("curve-{active}-{i}-{}", channels[0].name),
+                    &format!("curve-{active}-{i}-{}", channels[0].0.name),
                     &mut p.curve_view,
                     p.show_measured_peak,
                     p.peak_in_view,
@@ -91,21 +93,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                             ui.strong(h);
                         }
                         ui.end_row();
-                        for ch in &ds.channels {
-                            let (lo, hi) = ch
-                                .values
-                                .iter()
-                                .copied()
-                                .filter(|v| v.is_finite())
-                                .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+                        for (index, ch) in ds.channels.iter().enumerate() {
+                            let stats = app.curve_cache.statistics(index, ch);
                             ui.label(&ch.name).on_hover_text(&ch.comment);
                             ui.label(&ch.unit);
                             ui.label(ch.len().to_string());
-                            ui.label(ch.sample_rate().map(|f| format!("{} Hz", fmt_num(f))).unwrap_or_else(|| "–".into()));
+                            ui.label(stats.sample_rate.map(|f| format!("{} Hz", fmt_num(f))).unwrap_or_else(|| "–".into()));
                             ui.label(crate::analysis::pulse::time_label(ch.x_at(0)));
                             ui.label(fmt_num(ch.duration()));
-                            ui.label(fmt_num(lo));
-                            ui.label(fmt_num(hi));
+                            ui.label(fmt_num(stats.min));
+                            ui.label(fmt_num(stats.max));
                             ui.end_row();
                         }
                     });
@@ -113,7 +110,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             });
             if app.state.files[active].table.is_some() {
                 egui::CollapsingHeader::new(tr!("Zeitachse des Tabellenimports", "Table import time axis")).show(ui, |ui| {
-                    let mut import_error = None;
+                    let mut convert = false;
                     let data = &mut app.state.files[active];
                     let table = data.table.as_ref().unwrap();
                     let cfg = &mut data.table_cfg;
@@ -148,20 +145,20 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         } else {
                             ui.add(egui::DragValue::new(&mut cfg.fallback_rate).range(0.001..=1e9).suffix(" Hz"));
                         }
-                        if ui.button(tr!("Übernehmen", "Apply")).clicked() {
-                            match table.to_dataset(cfg) {
-                                Ok(mut value) => {
-                                    value.source = ds.source.clone();
-                                    ds = Arc::new(value);
-                                    data.ds = ds.clone();
-                                    data.revision = Arc::new(());
-                                }
-                                Err(e) => import_error = Some(format!("{e:#}")),
-                            }
-                        }
+                        convert = ui.button(tr!("Übernehmen", "Apply")).clicked();
                     });
-                    if let Some(error) = import_error {
-                        app.state.log(LogLevel::Error, error);
+                    if convert {
+                        let (revision, table, config) = (data.revision.clone(), table.clone(), cfg.clone());
+                        let source = ds.source.clone();
+                        app.spawn(tr!("Tabellenzeitachse umrechnen", "Converting table time axis"), move || {
+                            let mut dataset = table.to_dataset(&config)?;
+                            dataset.source = source;
+                            Ok(Output::TableConverted {
+                                revision,
+                                config,
+                                dataset: Box::new(dataset),
+                            })
+                        });
                     }
                 });
                 app.state.sync_selection();
@@ -269,11 +266,17 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             });
             acquisition::show(ui, &ds);
             export_controls(ui, app, &ds);
-            if ds.channels.iter().any(Channel::is_derived) && ui.small_button(tr!("Berechnete Kanäle entfernen", "Remove derived channels")).clicked() {
-                let data = &mut app.state.files[active];
-                data.revision = Arc::new(());
-                Arc::make_mut(&mut data.ds).channels.retain(|c| !c.is_derived());
-                app.state.sync_selection();
+            if ds.channels.iter().any(Channel::is_derived)
+                && ui.small_button(tr!("Berechnete Kanäle entfernen", "Remove derived channels")).clicked()
+                && super::confirm(
+                    tr!("Berechnete Kanäle entfernen?", "Remove derived channels?"),
+                    tr!(
+                        "Alle berechneten Kanäle der aktuellen Messung werden entfernt.",
+                        "Remove all derived channels from the current measurement."
+                    ),
+                )
+            {
+                app.state.remove_derived_channels();
             }
         });
 }
@@ -331,9 +334,9 @@ fn export_controls(ui: &mut egui::Ui, app: &mut App, ds: &Arc<crate::data::Datas
                             .save_file()
                     {
                         let files: Vec<_> = if app.state.p.export_all_files {
-                            app.state.files.iter().map(|f| (*f.ds).clone()).collect()
+                            app.state.files.iter().map(|f| f.ds.clone()).collect()
                         } else {
-                            vec![(**ds).clone()]
+                            vec![ds.clone()]
                         };
                         let options = crate::io::export::ExportOptions {
                             delimiter: app.state.p.export_delimiter,

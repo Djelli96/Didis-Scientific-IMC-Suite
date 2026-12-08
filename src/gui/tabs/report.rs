@@ -1,25 +1,47 @@
 //! Register „Bericht“: Deckblattangaben, Inhalt und Reihenfolge der übernommenen
 //! Ergebnisse, Export als PDF, Word, PowerPoint, Excel und Text.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use eframe::egui::{self, RichText};
 
+use crate::data::Dataset;
 use crate::gui::app::App;
 use crate::gui::state::LogLevel;
 use crate::gui::worker::Output;
-use crate::report::document::{self, ReportData, ReportOptions, section_title};
-use crate::report::{self, ExportFormat, Table, Value, fmt_num};
+use crate::io::imc::ChannelReport;
+use crate::report::document::{self, ReportData, ReportMeta, ReportOptions, section_title};
+use crate::report::{self, AnalysisOutput, ExportFormat, Table, Value, fmt_num};
+
+struct ReportSnapshot {
+    meta: ReportMeta,
+    sources: Vec<(Arc<Dataset>, Vec<ChannelReport>)>,
+    sections: Vec<Arc<AnalysisOutput>>,
+    include_plots: bool,
+}
+
+fn snapshot(app: &App) -> ReportSnapshot {
+    ReportSnapshot {
+        meta: app.state.meta.clone(),
+        sources: if app.state.include_sources {
+            app.state.files.iter().map(|file| (file.ds.clone(), file.reports.clone())).collect()
+        } else {
+            vec![]
+        },
+        sections: app.state.report.clone(),
+        include_plots: app.state.include_plots,
+    }
+}
 
 /// Datengrundlage: je geladener Datei eine Kanaltabelle.
-fn sources(app: &App) -> Vec<Table> {
+fn sources(files: &[(Arc<Dataset>, Vec<ChannelReport>)]) -> Vec<Table> {
     let mut out = Vec::new();
-    for (k, f) in app.state.files.iter().enumerate() {
-        let name =
-            f.ds.source
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| tr_fmt!("Datei {}", "File {}", k + 1));
+    for (k, (dataset, reports)) in files.iter().enumerate() {
+        let name = dataset
+            .source
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| tr_fmt!("Datei {}", "File {}", k + 1));
         let mut t = Table::new(
             tr_fmt!("Datengrundlage: {name}", "Data source: {name}"),
             &[
@@ -32,8 +54,8 @@ fn sources(app: &App) -> Vec<Table> {
                 tr!("Skalierung / Herkunft", "Scaling / origin"),
             ],
         );
-        for (i, c) in f.ds.channels.iter().enumerate() {
-            let r = f.reports.get(i).filter(|r| r.name == c.name);
+        for (i, c) in dataset.channels.iter().enumerate() {
+            let r = reports.get(i).filter(|r| r.name == c.name);
             let origin = if c.is_derived() {
                 c.comment.clone()
             } else if let Some(r) = r {
@@ -62,24 +84,57 @@ fn sources(app: &App) -> Vec<Table> {
                 origin.into(),
             ]);
         }
-        let mut note = format!("{} · {}", f.ds.format, f.ds.source.display());
-        if let Some(tt) = &f.ds.trigger_time {
-            note.push_str(&format!(" · Trigger {tt}"));
+        let mut note = format!("{} · {}", dataset.format, dataset.source.display());
+        if let Some(tt) = &dataset.trigger_time {
+            note.push_str(&tr_fmt!(" · Trigger {tt}", " · Trigger {tt}"));
         }
         out.push(t.with_note(note));
     }
     out
 }
 
-fn report_data(app: &App) -> ReportData {
+fn report_data(snapshot: ReportSnapshot) -> ReportData {
     ReportData {
-        meta: app.state.meta.clone(),
-        sources: if app.state.include_sources { sources(app) } else { vec![] },
-        sections: app.state.report.iter().map(|section| section.as_ref().clone()).collect(),
+        meta: snapshot.meta,
+        sources: sources(&snapshot.sources),
+        sections: snapshot.sections.into_iter().map(Arc::unwrap_or_clone).collect(),
         options: ReportOptions {
-            include_plots: app.state.include_plots,
+            include_plots: snapshot.include_plots,
             ..Default::default()
         },
+    }
+}
+
+fn existing_targets(paths: &[PathBuf]) -> std::io::Result<Vec<String>> {
+    let mut existing = Vec::new();
+    for path in paths {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => existing.push(path.display().to_string()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(existing)
+}
+
+fn confirm_report_targets(app: &mut App, paths: &[PathBuf]) -> bool {
+    match existing_targets(paths) {
+        Ok(existing) if existing.is_empty() => true,
+        Ok(existing) => super::confirm(
+            tr!("Berichtsdateien überschreiben?", "Overwrite report files?"),
+            &tr_fmt!(
+                "Diese Dateien existieren bereits:\n\n{}",
+                "These files already exist:\n\n{}",
+                existing.join("\n")
+            ),
+        ),
+        Err(error) => {
+            app.state.log(
+                LogLevel::Error,
+                tr_fmt!("Exportziel nicht prüfbar: {error}", "Cannot check export destination: {error}"),
+            );
+            false
+        }
     }
 }
 
@@ -103,14 +158,23 @@ fn export_one(app: &mut App, fmt: ExportFormat) {
     else {
         return;
     };
-    // Endung erzwingen, sonst wäre das Format unbekannt
-    let path = if ExportFormat::from_path(&path) == Some(fmt) {
-        path
-    } else {
-        path.with_extension(fmt.extension())
-    };
-    let data = report_data(app);
-    app.spawn(format!("Export {}", fmt.name()), move || {
+    if ExportFormat::from_path(&path) != Some(fmt) {
+        app.state.log(
+            LogLevel::Error,
+            tr_fmt!(
+                "Bitte im Dateidialog eine Datei mit der Endung .{} auswählen.",
+                "Please choose a filename ending in .{} in the save dialog.",
+                fmt.extension()
+            ),
+        );
+        return;
+    }
+    if !confirm_report_targets(app, std::slice::from_ref(&path)) {
+        return;
+    }
+    let snapshot = snapshot(app);
+    app.spawn(tr_fmt!("Export {}", "Export {}", fmt.name()), move || {
+        let data = report_data(snapshot);
         report::export(&data, &path)?;
         Ok(Output::Exported(path))
     });
@@ -124,8 +188,13 @@ fn export_all(app: &mut App) {
         return;
     };
     let stem = file_stem(&app.state.meta.title);
-    let data = report_data(app);
+    let p = |f: ExportFormat| -> PathBuf { dir.join(format!("{stem}.{}", f.extension())) };
+    if !confirm_report_targets(app, &ExportFormat::ALL.map(p)) {
+        return;
+    }
+    let snapshot = snapshot(app);
     app.spawn(tr!("Export alle Formate", "Export all formats"), move || {
+        let data = report_data(snapshot);
         // Diagramme nur einmal rendern und für alle Formate verwenden
         let composed = document::compose(&data)?;
         let p = |f: ExportFormat| -> PathBuf { dir.join(format!("{stem}.{}", f.extension())) };
@@ -133,7 +202,7 @@ fn export_all(app: &mut App) {
         report::docx::export(&data, &composed, &p(ExportFormat::Docx))?;
         report::pptx::export(&data, &composed, &p(ExportFormat::Pptx))?;
         report::xlsx::export(&data, &composed, &p(ExportFormat::Xlsx))?;
-        std::fs::write(p(ExportFormat::Text), report::to_text(&data))?;
+        report::export(&data, &p(ExportFormat::Text))?;
         Ok(Output::Exported(dir))
     });
 }
@@ -207,8 +276,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.separator();
         ui.horizontal(|ui| {
             ui.strong(tr_fmt!("Inhalt ({} Abschnitte)", "Contents (sections: {})", app.state.report.len()));
-            if !app.state.report.is_empty() && ui.small_button(tr!("🗑 Bericht leeren", "🗑 Clear report")).clicked() {
+            if !app.state.report.is_empty()
+                && ui.small_button(tr!("🗑 Bericht leeren", "🗑 Clear report")).clicked()
+                && super::confirm(
+                    tr!("Bericht leeren?", "Clear report?"),
+                    tr!("Alle übernommenen Abschnitte werden aus dem Bericht entfernt.", "Remove all collected sections from the report."),
+                )
+            {
                 app.state.report.clear();
+                app.state.report_preview = None;
                 app.state.log(LogLevel::Info, tr!("Bericht geleert", "Report cleared"));
             }
         });
@@ -249,10 +325,19 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 "PDF and Word group sections by chapter (e.g. Vibration), in the order each chapter first appears."
             ));
             egui::CollapsingHeader::new(tr!("Textvorschau", "Text preview")).id_salt("report-preview").show(ui, |ui| {
-                let text = report::to_text(&report_data(app));
-                egui::ScrollArea::vertical().id_salt("report-preview-scroll").max_height(400.0).show(ui, |ui| {
-                    ui.label(RichText::new(text).monospace());
-                });
+                if ui.add_enabled(!app.worker.busy(), egui::Button::new(tr!("Vorschau erstellen", "Generate preview"))).clicked() {
+                    let snapshot = snapshot(app);
+                    app.state.report_preview = None;
+                    app.spawn(tr!("Textvorschau erstellen", "Generating text preview"), move || {
+                        Ok(Output::ReportPreview(report::to_text(&report_data(snapshot))))
+                    });
+                }
+                if let Some(text) = &app.state.report_preview {
+                    ui.weak(tr!("Stand der letzten Vorschauerstellung", "Last generated preview"));
+                    egui::ScrollArea::vertical().id_salt("report-preview-scroll").max_height(400.0).show(ui, |ui| {
+                        ui.label(RichText::new(text).monospace());
+                    });
+                }
             });
         }
     });
@@ -260,12 +345,23 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::file_stem;
+    use super::*;
 
     #[test]
     fn stems() {
         assert_eq!(file_stem("Messung A/B: Lager?"), "Messung A_B_ Lager_");
         assert_eq!(file_stem("  "), "Bericht");
         assert_eq!(file_stem("Bericht."), "Bericht");
+    }
+
+    #[test]
+    fn only_existing_exact_report_paths_are_presented_for_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("Test.pdf");
+        let docx = dir.path().join("Test.docx");
+        let differently_named = dir.path().join("Test.txt");
+        std::fs::write(&pdf, b"existing PDF").unwrap();
+        std::fs::write(&differently_named, b"unrelated file").unwrap();
+        assert_eq!(existing_targets(&[pdf.clone(), docx]).unwrap(), vec![pdf.display().to_string()]);
     }
 }

@@ -102,19 +102,42 @@ pub(crate) fn looks_like(bytes: &[u8]) -> bool {
 pub(crate) fn read_bytes(bytes: &[u8]) -> Result<Dataset> {
     ensure!(looks_like(bytes), "Missing RIFF/WAVE header");
     ensure!(bytes.starts_with(b"RIFF"), "Only little-endian RIFF/WAVE is supported (not RIFX, RF64 or BW64)");
-    let riff_size = u32_le(bytes, 4) as usize;
-    ensure!(riff_size.checked_add(8) == Some(bytes.len()), "WAVE RIFF length does not match file size");
+    let riff_size = u32_le(bytes, 4);
+    let declared_end = match riff_size {
+        0 | u32::MAX => bytes.len(),
+        size => (size as usize)
+            .checked_add(8)
+            .context(tr!("WAVE-RIFF-Größe zu groß", "WAVE RIFF size overflow"))?,
+    };
+    ensure!(
+        (12..=bytes.len().saturating_add(1)).contains(&declared_end),
+        tr!("WAVE-RIFF-Größe passt nicht zur Dateigröße", "WAVE RIFF length does not match file size")
+    );
+    let riff_end = declared_end.min(bytes.len());
+    let trailing_bytes = bytes.len() - riff_end;
+    let mut skipped_final_padding = false;
 
     let mut format = None;
     let mut data = None;
-    let mut remaining = &bytes[12..];
+    let mut remaining = &bytes[12..riff_end];
     while !remaining.is_empty() {
         ensure!(remaining.len() >= 8, "Truncated WAVE chunk header");
         let id = &remaining[..4];
         let size = u32_le(remaining, 4) as usize;
-        let padded_size = size.checked_add(size % 2).context("WAVE chunk size overflow")?;
         remaining = &remaining[8..];
-        ensure!(padded_size <= remaining.len(), "WAVE chunk extends beyond RIFF extent or lacks its pad byte");
+        ensure!(
+            size <= remaining.len(),
+            tr!("WAVE-Block überschreitet die RIFF-Grenze", "WAVE chunk extends beyond RIFF extent")
+        );
+        let padding = size % 2;
+        if padding == 1 && trailing_bytes == 0 && size == remaining.len() {
+            skipped_final_padding = true;
+        } else {
+            ensure!(
+                size.checked_add(padding).is_some_and(|padded| padded <= remaining.len()),
+                tr!("Ausrichtungsbyte eines WAVE-Blocks fehlt", "WAVE chunk lacks its pad byte")
+            );
+        }
         let payload = &remaining[..size];
         match id {
             b"fmt " => {
@@ -127,8 +150,12 @@ pub(crate) fn read_bytes(bytes: &[u8]) -> Result<Dataset> {
             }
             _ => {}
         }
-        remaining = &remaining[padded_size..];
+        remaining = &remaining[(size + padding).min(remaining.len())..];
     }
+    ensure!(
+        declared_end <= bytes.len() || skipped_final_padding,
+        tr!("WAVE-RIFF-Größe passt nicht zur Dateigröße", "WAVE RIFF length does not match file size")
+    );
 
     let format = format.context("WAVE file has no fmt chunk")?;
     let data = data.context("WAVE file has no data chunk")?;
@@ -149,6 +176,12 @@ pub(crate) fn read_bytes(bytes: &[u8]) -> Result<Dataset> {
         )
         .into(),
     );
+    if trailing_bytes > 0 {
+        dataset.notes.push(tr_fmt!(
+            "{trailing_bytes} Bytes nach dem WAVE-RIFF-Bereich ignoriert.",
+            "Ignored {trailing_bytes} bytes after the WAVE RIFF extent."
+        ));
+    }
     dataset.metadata.origin = "RIFF/WAVE".into();
     let properties = &mut dataset.metadata.properties;
     properties.insert(
@@ -208,6 +241,27 @@ pub(crate) fn read_bytes(bytes: &[u8]) -> Result<Dataset> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wav_accepts_riff_trailer_unknown_size_and_missing_final_pad() {
+        let waveform = riff(&descriptor(1, 1, 8), &[128, 192, 64]);
+        let mut with_trailer = waveform.clone();
+        with_trailer.extend_from_slice(b"trailer");
+        let parsed = read_bytes(&with_trailer).unwrap();
+        assert_eq!(parsed.channels[0].values, [0.0, 0.5, -0.5]);
+        assert!(parsed.notes.iter().any(|note| note.contains("7 Bytes") || note.contains("7 bytes")));
+        for size in [0_u32, u32::MAX] {
+            let mut unknown_length = waveform.clone();
+            unknown_length[4..8].copy_from_slice(&size.to_le_bytes());
+            assert_eq!(read_bytes(&unknown_length).unwrap().channels[0].values, parsed.channels[0].values);
+        }
+        let mut no_pad = waveform;
+        no_pad.pop();
+        assert_eq!(read_bytes(&no_pad).unwrap().channels[0].values, parsed.channels[0].values);
+        let actual_size = (no_pad.len() - 8) as u32;
+        no_pad[4..8].copy_from_slice(&actual_size.to_le_bytes());
+        assert_eq!(read_bytes(&no_pad).unwrap().channels[0].values, parsed.channels[0].values);
+    }
 
     fn descriptor(encoding: u16, count: u16, bits: u16) -> Vec<u8> {
         let rate = 48_000u32;

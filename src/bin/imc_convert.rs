@@ -483,7 +483,7 @@ fn save(ds: &Dataset, path: &Path, args: &Args, inputs: &BTreeSet<PathBuf>) -> R
             .open(path)
             .with_context(|| format!("Output already exists or cannot be created (use --overwrite to replace): {}", path.display()))?;
     }
-    let result = io::write_atomic(path, |temp| export::write_dataset(ds, temp, &args.options));
+    let result = export::write_dataset(ds, path, &args.options);
     if result.is_err() && !args.overwrite {
         let _ = fs::remove_file(path);
     }

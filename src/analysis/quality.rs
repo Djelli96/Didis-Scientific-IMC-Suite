@@ -20,6 +20,13 @@ pub struct Quality {
 
 pub fn assess(sig: &Signal) -> Quality {
     let x = &sig.values;
+    if x.len() < 4 {
+        return Quality {
+            snr_db: f64::NAN,
+            thd_percent: f64::NAN,
+            ..Default::default()
+        };
+    }
     let sp = frequency::spectrum(x, sig.fs, Window::Hann, 5);
     let power: Vec<f64> = sp.amp.iter().map(|a| a * a / 2.0).collect();
     // Signalband: Grundwelle ± max(2 %, 3 Bins) (Hann-Fenster verbreitert den Peak)
@@ -32,7 +39,7 @@ pub fn assess(sig: &Signal) -> Quality {
             pn += p;
         }
     }
-    let snr_db = if pn > 0.0 { 10.0 * (ps / pn).log10() } else { f64::INFINITY };
+    let snr_db = if pn > 0.0 { 10.0 * (ps / pn).log10() } else { f64::NAN };
     let thd = if sp.dominant_amp > 0.0 {
         100.0 * sp.harmonics.iter().map(|h| h.amplitude.powi(2)).sum::<f64>().sqrt() / sp.dominant_amp
     } else {
@@ -69,6 +76,22 @@ pub struct Assessment {
 
 pub fn evaluate(sig: &Signal, q: &Quality, drift_threshold: f64) -> Assessment {
     let (lo, hi) = dsp::min_max(&sig.values);
+    if sig.values.len() < 4 || !(lo.is_finite() && hi.is_finite()) || hi - lo <= lo.abs().max(hi.abs()) * 8.0 * f64::EPSILON {
+        return Assessment {
+            score: 0.0,
+            noise: tr!("nicht bestimmbar", "not assessable"),
+            drift: tr!("nicht bestimmbar", "not assessable"),
+            quality: tr!("nicht auswertbar", "not assessable"),
+            recommendation: tr!("Sensor prüfen", "Check the sensor"),
+            notes: vec![
+                tr!(
+                    "Konstantes Signal oder zu wenige Messwerte – Sensor prüfen.",
+                    "Constant signal or too few samples – check the sensor."
+                )
+                .into(),
+            ],
+        };
+    }
     let range = if hi > lo { hi - lo } else { 1.0 };
     let drift_ratio = q.drift_total.abs() / range;
     let mut score = 100.0;
@@ -169,4 +192,28 @@ pub fn quality_analysis(sig: &Signal) -> AnalysisOutput {
     ));
     out.summary.extend(a.notes);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constant_or_short_recording_cannot_get_a_good_quality_score() {
+        for values in [vec![5.0; 256], vec![1.0, 2.0, 3.0], Vec::new()] {
+            let sig = Signal {
+                name: "Sensor".into(),
+                unit: "V".into(),
+                values,
+                fs: 100.0,
+                t0: 0.0,
+                processing: None,
+            };
+            let quality = assess(&sig);
+            let assessment = evaluate(&sig, &quality, 0.05);
+            assert!(quality.snr_db.is_nan());
+            assert_eq!(assessment.score, 0.0);
+            assert!(!assessment.notes.is_empty());
+        }
+    }
 }

@@ -1,10 +1,14 @@
 //! FAMOS-inspired measurement curves with original-sample A/B cursors.
 use crate::analysis::pulse::{MeasuredPeak, PeakMode, measured_peak, time_label};
-use crate::data::Channel;
+use crate::data::{Channel, Dataset};
 use crate::dsp::decimate_minmax;
 use crate::report::fmt_num;
 use eframe::egui::{self, Color32, RichText};
 use egui_plot::{HLine, Legend, Line, Plot, PlotPoint, PlotPoints, Points, Text, VLine};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
 
 pub const COLORS: [Color32; 8] = [
     Color32::from_rgb(0, 83, 166),
@@ -37,6 +41,60 @@ impl Default for CurveSettings {
             b: None,
             reset: 0,
         }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct CurveCache {
+    dataset: Weak<Dataset>,
+    points: HashMap<usize, Arc<[PlotPoint]>>,
+    statistics: HashMap<usize, ChannelStatistics>,
+}
+
+pub(super) type PlotChannel<'a> = (&'a Channel, Arc<[PlotPoint]>);
+
+#[derive(Clone, Copy)]
+pub(super) struct ChannelStatistics {
+    pub min: f64,
+    pub max: f64,
+    pub sample_rate: Option<f64>,
+}
+
+impl CurveCache {
+    pub fn select_dataset(&mut self, dataset: &Arc<Dataset>) {
+        // A Weak handle does not keep the measurement values alive, but still
+        // distinguishes every copy-on-write dataset revision.
+        if self.dataset.as_ptr() != Arc::as_ptr(dataset) {
+            self.dataset = Arc::downgrade(dataset);
+            self.points.clear();
+            self.statistics.clear();
+        }
+    }
+
+    pub fn points(&mut self, index: usize, channel: &Channel) -> Arc<[PlotPoint]> {
+        self.points
+            .entry(index)
+            .or_insert_with(|| {
+                let (x, y) = decimate_minmax(&channel.x_values(), &channel.values, 12_000);
+                x.into_iter().zip(y).map(|(x, y)| PlotPoint::new(x, y)).collect()
+            })
+            .clone()
+    }
+
+    pub fn statistics(&mut self, index: usize, channel: &Channel) -> ChannelStatistics {
+        *self.statistics.entry(index).or_insert_with(|| {
+            let (min, max) = channel
+                .values
+                .iter()
+                .copied()
+                .filter(|v| v.is_finite())
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), value| (min.min(value), max.max(value)));
+            ChannelStatistics {
+                min,
+                max,
+                sample_rate: channel.sample_rate(),
+            }
+        })
     }
 }
 
@@ -89,12 +147,22 @@ pub fn toolbar(ui: &mut egui::Ui, view: &mut CurveSettings, peak: &mut bool, in_
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn show(ui: &mut egui::Ui, channels: &[&Channel], id: &str, view: &mut CurveSettings, show_peak: bool, peak_in_view: bool, mode: PeakMode, height: f32) {
+pub fn show(
+    ui: &mut egui::Ui,
+    channels: &[PlotChannel<'_>],
+    id: &str,
+    view: &mut CurveSettings,
+    show_peak: bool,
+    peak_in_view: bool,
+    mode: PeakMode,
+    height: f32,
+) {
     if channels.is_empty() {
         return;
     }
-    let x_unit = channels[0].x_unit.as_str();
-    let x_label = if channels[0].x_is_time {
+    let first_channel = channels[0].0;
+    let x_unit = first_channel.x_unit.as_str();
+    let x_label = if first_channel.x_is_time {
         tr!("Zeit [s]", "Time [s]").to_string()
     } else {
         format!("X [{x_unit}]")
@@ -107,7 +175,7 @@ pub fn show(ui: &mut egui::Ui, channels: &[&Channel], id: &str, view: &mut Curve
         .show_grid([view.grid, view.grid])
         .show_axes([true, true])
         .x_axis_label(x_label)
-        .y_axis_label(channels[0].unit.clone())
+        .y_axis_label(first_channel.unit.clone())
         .y_axis_min_width(64.0)
         .legend(Legend::default())
         .set_margin_fraction(egui::vec2(0.025, 0.12))
@@ -118,7 +186,7 @@ pub fn show(ui: &mut egui::Ui, channels: &[&Channel], id: &str, view: &mut Curve
         plot = plot.reset();
         ui.ctx().data_mut(|d| d.insert_temp(reset_key, view.reset));
     }
-    if channels.iter().all(|c| c.x_is_time) {
+    if channels.iter().all(|(channel, _)| channel.x_is_time) {
         plot = plot.link_axis(egui::Id::unique("measurement-linked-time"), [true, false]);
     }
     let response = egui::Frame::new()
@@ -130,11 +198,9 @@ pub fn show(ui: &mut egui::Ui, channels: &[&Channel], id: &str, view: &mut Curve
             ui.style_mut().visuals = egui::Visuals::light();
             ui.style_mut().visuals.extreme_bg_color = Color32::from_rgb(250, 251, 252);
             plot.show(ui, |pu| {
-                for (k, ch) in channels.iter().enumerate() {
+                for (k, (ch, points)) in channels.iter().enumerate() {
                     let color = COLORS[k % COLORS.len()];
-                    let (x, y) = decimate_minmax(&ch.x_values(), &ch.values, 12_000);
-                    let points: Vec<[f64; 2]> = x.into_iter().zip(y).map(|(x, y)| [x, y]).collect();
-                    pu.line(Line::new(ch.label(), PlotPoints::from(points)).width(1.2).color(color));
+                    pu.line(Line::new(ch.label(), PlotPoints::Borrowed(points)).width(1.2).color(color));
                     if show_peak {
                         let range = peak_in_view.then(|| {
                             let b = pu.plot_bounds();
@@ -159,7 +225,7 @@ pub fn show(ui: &mut egui::Ui, channels: &[&Channel], id: &str, view: &mut Curve
                 if view.cursors {
                     for (target, name, color) in [(view.a, "A", Color32::from_rgb(120, 50, 140)), (view.b, "B", Color32::from_rgb(160, 85, 0))] {
                         if let Some(t) = target
-                            && let Some(p) = nearest_sample(channels[0], t)
+                            && let Some(p) = nearest_sample(first_channel, t)
                         {
                             pu.vline(VLine::new(name, p.time).color(color));
                             pu.hline(HLine::new(name, p.value).color(color));
@@ -168,7 +234,7 @@ pub fn show(ui: &mut egui::Ui, channels: &[&Channel], id: &str, view: &mut Curve
                     }
                     if pu.response().clicked()
                         && let Some(pos) = pu.pointer_coordinate()
-                        && let Some(p) = nearest_sample(channels[0], pos.x)
+                        && let Some(p) = nearest_sample(first_channel, pos.x)
                     {
                         if view.next_b {
                             view.b = Some(p.time);
@@ -190,7 +256,7 @@ pub fn show(ui: &mut egui::Ui, channels: &[&Channel], id: &str, view: &mut Curve
         }
     }
     if view.cursors {
-        for ch in channels {
+        for (ch, _) in channels {
             let a = view.a.and_then(|t| nearest_sample(ch, t));
             let b = view.b.and_then(|t| nearest_sample(ch, t));
             ui.horizontal_wrapped(|ui| {
@@ -234,5 +300,34 @@ mod tests {
         assert_eq!(p.index, 1);
         assert_eq!(p.value, 42.0);
         assert_eq!(p.time, 0.000002);
+    }
+
+    #[test]
+    fn curve_cache_reuses_points_and_refreshes_for_new_dataset_revision() {
+        let channel = Channel {
+            name: "I".into(),
+            unit: "A".into(),
+            comment: String::new(),
+            values: vec![1.0, 3.0],
+            x: crate::data::XAxis::Uniform { dx: 1.0, x0: 0.0 },
+            x_is_time: true,
+            x_unit: "s".into(),
+            source_x_unit: "s".into(),
+            metadata: Default::default(),
+        };
+        let mut data = Arc::new(Dataset {
+            channels: vec![channel],
+            ..Default::default()
+        });
+        let mut cache = CurveCache::default();
+        cache.select_dataset(&data);
+        let first = cache.points(0, &data.channels[0]);
+        cache.select_dataset(&data);
+        assert!(Arc::ptr_eq(&first, &cache.points(0, &data.channels[0])));
+        assert_eq!(cache.statistics(0, &data.channels[0]).max, 3.0);
+        Arc::make_mut(&mut data).channels[0].values[1] = 5.0;
+        cache.select_dataset(&data);
+        assert!(!Arc::ptr_eq(&first, &cache.points(0, &data.channels[0])));
+        assert_eq!(cache.statistics(0, &data.channels[0]).max, 5.0);
     }
 }

@@ -17,7 +17,7 @@ trap 'rm -rf -- "$suite_stage"' EXIT
 suite_pkg=didis-scientific-imc-suite
 suite_doc="$suite_stage/usr/share/doc/$suite_pkg"
 install -d "$suite_stage/DEBIAN" "$suite_stage/usr/bin" "$suite_stage/usr/share/applications" "$suite_stage/usr/share/icons/hicolor/scalable/apps" "$suite_doc"
-for suite_bin in scientific_suite imc-info imc_convert; do
+for suite_bin in scientific_suite imc-info imc_convert imc_test imc_finalize; do
     [[ -x "$suite_target/release/$suite_bin" ]] || { echo "Missing release executable: $suite_bin" >&2; exit 1; }
     install -m755 "$suite_target/release/$suite_bin" "$suite_stage/usr/bin/$suite_bin"
 done
@@ -25,14 +25,14 @@ ln -s scientific_suite "$suite_stage/usr/bin/scientific-suite"
 ln -s imc_convert "$suite_stage/usr/bin/imc-convert"
 install -m644 README.md LICENSE THIRD_PARTY_NOTICES.md "$suite_doc/"
 install -d "$suite_doc/docs/screenshots"
-install -m644 docs/FORMAT_SUPPORT.md docs/VALIDATION_0.7.1.md "$suite_doc/docs/"
+install -m644 docs/FORMAT_SUPPORT.md docs/VALIDATION_0.7.1.md docs/STUDIO_TEST_HANDOFF.md "$suite_doc/docs/"
 for suite_shot in 01_daten 07_stromstoss 08_powercurve; do
     install -m644 "docs/screenshots/$suite_shot.png" "$suite_doc/docs/screenshots/"
 done
 CARGO="$suite_cargo" python3 installer/collect-licenses.py "$suite_doc/THIRD_PARTY_LICENSES.txt"
 install -m644 installer/scientific-suite.svg "$suite_stage/usr/share/icons/hicolor/scalable/apps/scientific-suite.svg"
 install -m644 installer/scientific-suite.desktop "$suite_stage/usr/share/applications/scientific-suite.desktop"
-suite_glibc=$(objdump -T "$suite_target/release/scientific_suite" "$suite_target/release/imc-info" "$suite_target/release/imc_convert" | sed -n 's/.*(GLIBC_\([0-9.]*\)).*/\1/p' | sort -V | tail -1)
+suite_glibc=$(objdump -T "$suite_target/release/scientific_suite" "$suite_target/release/imc-info" "$suite_target/release/imc_convert" "$suite_target/release/imc_test" "$suite_target/release/imc_finalize" | sed -n 's/.*(GLIBC_\([0-9.]*\)).*/\1/p' | sort -V | tail -1)
 cat > "$suite_stage/DEBIAN/control" <<CONTROL
 Package: $suite_pkg
 Version: $suite_version
@@ -59,7 +59,7 @@ stage.chmod(0o755)
 for path in stage.rglob('*'):
     if not path.is_symlink():
         path.chmod(0o755 if path.is_dir() else 0o644)
-for name in ('scientific_suite', 'imc-info', 'imc_convert'):
+for name in ('scientific_suite', 'imc-info', 'imc_convert', 'imc_test', 'imc_finalize'):
     (stage / 'usr/bin' / name).chmod(0o755)
 lines = []
 for path in sorted((stage / 'usr').rglob('*')):

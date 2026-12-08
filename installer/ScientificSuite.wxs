@@ -32,6 +32,11 @@
           <File Source="imc_convert.exe" />
           <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Converter" Type="integer" Value="1" KeyPath="yes" />
         </Component>
+        <Component Id="AcceptanceTools" Guid="85C6A7A9-97F6-4EAB-9C3B-6DD2B3E8F7D2">
+          <File Source="imc_test.exe" />
+          <File Source="imc_finalize.exe" />
+          <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="AcceptanceTools" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
         <Component Id="Documentation" Guid="B3EDB504-D72E-4208-A5B9-D5089199EC43">
           <File Source="README.md" />
           <File Source="LICENSE" />
@@ -43,6 +48,7 @@
           <Component Id="ReferenceDocumentation" Guid="50D2A329-4AE7-475A-BCA9-043D6C9CFF38">
             <File Source="docs/FORMAT_SUPPORT.md" />
             <File Source="docs/VALIDATION_0.7.1.md" />
+            <File Source="docs/STUDIO_TEST_HANDOFF.md" />
             <RemoveFolder Id="RemoveDocsFolder" On="uninstall" />
             <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="ReferenceDocumentation" Type="integer" Value="1" KeyPath="yes" />
           </Component>
@@ -63,6 +69,7 @@
       <ComponentRef Id="Application" />
       <ComponentRef Id="Diagnostics" />
       <ComponentRef Id="Converter" />
+      <ComponentRef Id="AcceptanceTools" />
       <ComponentRef Id="Documentation" />
       <ComponentRef Id="ReferenceDocumentation" />
       <ComponentRef Id="Screenshots" />

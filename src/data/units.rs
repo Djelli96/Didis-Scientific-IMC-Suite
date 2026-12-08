@@ -37,9 +37,8 @@ pub fn detect_time_unit_in_header(header: &str) -> Option<(String, f64)> {
         }
     }
     // 2) Suffix nach Trennzeichen: t_ms, time-us, Zeit/s
-    let lower = header.to_lowercase();
     for sep in ['_', '-', '/', ' ', '.'] {
-        if let Some(pos) = lower.rfind(sep) {
+        if let Some(pos) = header.rfind(sep) {
             let tail = &header[pos + sep.len_utf8()..];
             if let Some(f) = time_unit_to_seconds(tail) {
                 return Some((tail.trim().to_string(), f));
@@ -119,6 +118,13 @@ mod tests {
         assert!(looks_like_time_header("Zeit [ms]"));
         assert!(looks_like_time_header("t"));
         assert!(!looks_like_time_header("xl"));
+    }
+
+    #[test]
+    fn time_unit_suffix_uses_original_unicode_byte_offsets() {
+        for header in ["Ω_ms", "Ω_ms", "İ [ms]", "İ_ms", "K_ms"] {
+            assert_eq!(detect_time_unit_in_header(header), Some(("ms".into(), 1e-3)));
+        }
     }
 
     #[test]

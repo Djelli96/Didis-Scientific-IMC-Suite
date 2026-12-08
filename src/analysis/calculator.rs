@@ -337,20 +337,30 @@ impl Ctx<'_> {
                         map2(vals[0].clone(), vals[1].clone(), f)?
                     }
                     // Funktionen über den ganzen Kanal
-                    "mean" => Val::S(dsp::mean(&vec_of(one(&vals)?))),
-                    "rms" => Val::S(dsp::rms(&vec_of(one(&vals)?))),
-                    "detrend" => Val::V(dsp::detrend_constant(&vec_of(one(&vals)?))),
+                    "mean" => Val::S(dsp::mean(&dsp::finite(&vec_of(one(&vals)?)))),
+                    "rms" => Val::S(dsp::rms(&dsp::finite(&vec_of(one(&vals)?)))),
+                    "detrend" => {
+                        let value = one(&vals)?;
+                        let mean = match &value {
+                            Val::S(value) => *value,
+                            Val::V(values) => dsp::mean(&dsp::finite(values)),
+                        };
+                        map1(value, |sample| if sample.is_finite() { sample - mean } else { f64::NAN })
+                    }
                     "diff" | "integral" => {
                         let base = self
                             .base
                             .as_ref()
                             .ok_or_else(|| anyhow!(tr_fmt!("{name}() braucht einen Kanal", "{name}() requires a channel")))?;
-                        let dt = base.dx().ok_or_else(|| anyhow!(tr!("Abtastschritt unbekannt", "Unknown sample interval")))?;
-                        let v = vec_of(one(&vals)?);
+                        let v = match one(&vals)? {
+                            Val::S(value) => vec![value; base.len()],
+                            Val::V(values) => values,
+                        };
+                        let dt = recorded_intervals(base, &v)?;
                         Val::V(if name == "diff" {
-                            dsp::integrate::derivative(&v, dt)
+                            derivative_intervals(&v, &dt)
                         } else {
-                            dsp::integrate::cumtrapz(&v, dt)
+                            integrate_intervals(&v, &dt)
                         })
                     }
                     _ => bail!(tr_fmt!("Unbekannte Funktion '{name}'", "Unknown function '{name}'")),
@@ -358,6 +368,70 @@ impl Ctx<'_> {
             }
         })
     }
+}
+
+/// Intervals with two recorded values and no intervening segment boundary.
+fn recorded_intervals(base: &Channel, values: &[f64]) -> Result<Vec<Option<f64>>> {
+    ensure!(
+        values.len() == base.len(),
+        tr!("Ergebnislänge passt nicht zur X-Achse", "Result length does not match the X axis")
+    );
+    let mut breaks = vec![false; values.len()];
+    for segment in &base.metadata.segments {
+        if let Some(value) = breaks.get_mut(segment.start) {
+            *value = true;
+        }
+        if let Some(value) = breaks.get_mut(segment.start.saturating_add(segment.len)) {
+            *value = true;
+        }
+    }
+    Ok(values
+        .windows(2)
+        .enumerate()
+        .map(|(index, pair)| {
+            let step = base.x_at(index + 1) - base.x_at(index);
+            (!breaks[index + 1] && pair[0].is_finite() && pair[1].is_finite() && step.is_finite() && step != 0.0).then_some(step)
+        })
+        .collect())
+}
+
+fn derivative_intervals(values: &[f64], intervals: &[Option<f64>]) -> Vec<f64> {
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, &value)| {
+            if !value.is_finite() {
+                return f64::NAN;
+            }
+            let before = index.checked_sub(1).and_then(|left| intervals[left]);
+            let after = intervals.get(index).copied().flatten();
+            match (before, after) {
+                (Some(before), Some(after)) if (before + after).is_finite() && before + after != 0.0 => {
+                    (values[index + 1] - values[index - 1]) / (before + after)
+                }
+                (_, Some(after)) => (values[index + 1] - value) / after,
+                (Some(before), None) => (value - values[index - 1]) / before,
+                (None, None) => f64::NAN,
+            }
+        })
+        .collect()
+}
+
+fn integrate_intervals(values: &[f64], intervals: &[Option<f64>]) -> Vec<f64> {
+    let mut sum = 0.0;
+    values
+        .iter()
+        .enumerate()
+        .map(|(index, &value)| {
+            if !value.is_finite() {
+                return f64::NAN;
+            }
+            if let Some((left, step)) = index.checked_sub(1).and_then(|left| intervals[left].map(|step| (left, step))) {
+                sum += values[left].midpoint(value) * step;
+            }
+            sum
+        })
+        .collect()
 }
 
 fn vec_of(v: Val) -> Vec<f64> {
@@ -461,6 +535,53 @@ mod tests {
             source_x_unit: "ms".into(),
             metadata: Default::default(),
         }
+    }
+
+    #[test]
+    fn calculus_uses_recorded_intervals_and_does_not_integrate_between_segments() {
+        let mut channel = ch("X", vec![1.0; 4]);
+        channel.x = XAxis::Explicit(vec![0.0, 1.0, 10.0, 11.0]);
+        let mut dataset = Dataset {
+            channels: vec![channel],
+            ..Default::default()
+        };
+        assert_eq!(compute(&dataset, "integral([X])", "I", "V*s").unwrap().values, [0.0, 1.0, 10.0, 11.0]);
+        assert_eq!(compute(&dataset, "diff([X] * t)", "D", "V/s").unwrap().values, [1.0; 4]);
+        dataset.channels[0].metadata.segments = vec![
+            crate::data::Segment {
+                start: 0,
+                len: 2,
+                x0: 0.0,
+                add_time: 0.0,
+            },
+            crate::data::Segment {
+                start: 2,
+                len: 2,
+                x0: 10.0,
+                add_time: 0.0,
+            },
+        ];
+        assert_eq!(compute(&dataset, "integral([X])", "I", "V*s").unwrap().values, [0.0, 1.0, 1.0, 2.0]);
+    }
+
+    #[test]
+    fn calculator_reductions_and_integral_ignore_missing_values() {
+        let mut channel = ch("X", vec![1.0, 3.0, f64::NAN, 3.0, 1.0]);
+        channel.x = XAxis::Uniform { dx: 1.0, x0: 0.0 };
+        let dataset = Dataset {
+            channels: vec![channel],
+            ..Default::default()
+        };
+        assert_eq!(compute(&dataset, "mean([X])", "M", "V").unwrap().values, [2.0; 5]);
+        assert_eq!(compute(&dataset, "rms([X])", "R", "V").unwrap().values, [5.0_f64.sqrt(); 5]);
+        let detrend = compute(&dataset, "detrend([X])", "D", "V").unwrap().values;
+        assert_eq!(detrend[..2], [-1.0, 1.0]);
+        assert!(detrend[2].is_nan());
+        assert_eq!(detrend[3..], [1.0, -1.0]);
+        let integral = compute(&dataset, "integral([X])", "I", "V*s").unwrap().values;
+        assert_eq!(integral[..2], [0.0, 2.0]);
+        assert!(integral[2].is_nan());
+        assert_eq!(integral[3..], [2.0, 4.0]);
     }
 
     #[test]

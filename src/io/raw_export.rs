@@ -14,7 +14,13 @@ use crate::data::{Channel, Dataset, ExactIntegers, Segment, XAxis, units};
 
 pub fn write_dataset(ds: &Dataset, path: &Path) -> Result<()> {
     let bytes = encode_dataset(ds)?;
-    fs::write(path, bytes).with_context(|| format!("Could not write FAMOS file {}", path.display()))
+    super::write_atomic(path, |temp| Ok(fs::write(temp, bytes)?)).with_context(|| {
+        tr_fmt!(
+            "FAMOS-Datei '{}' konnte nicht geschrieben werden",
+            "Could not write FAMOS file '{}'",
+            path.display()
+        )
+    })
 }
 
 pub fn encode_dataset(ds: &Dataset) -> Result<Vec<u8>> {
@@ -44,12 +50,20 @@ pub fn encode_dataset(ds: &Dataset) -> Result<Vec<u8>> {
         1,
         format!("65001,{}", if ds.metadata.language.is_empty() { "0x0000" } else { &ds.metadata.language }).as_bytes(),
     );
-    let origin = if ds.metadata.origin.is_empty() {
-        "Didi's Scientific IMC Suite"
-    } else {
-        &ds.metadata.origin
-    };
-    key(&mut output, "NO", 1, &[b"1,".as_slice(), &sized(origin), b",0,"].concat());
+    let origin = ds.metadata.properties.get("imc_origin_generator").map(String::as_str).unwrap_or_else(|| {
+        if ds.metadata.origin.is_empty() {
+            crate::APP_NAME
+        } else {
+            &ds.metadata.origin
+        }
+    });
+    let origin_flag = ds
+        .metadata
+        .properties
+        .get("imc_origin_flag")
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(1);
+    key(&mut output, "NO", 1, &[format!("{origin_flag},").as_bytes(), &sized(origin), b",0,"].concat());
     for (original, index) in &groups {
         let group = ds.metadata.groups.get(original).cloned().unwrap_or_default();
         key(

@@ -42,14 +42,18 @@ pub fn write_dataset(ds: &Dataset, path: &Path, options: &ExportOptions) -> Resu
             if ext == "tsv" {
                 opts.delimiter = '\t';
             }
-            let mut output = BufWriter::new(File::create(path)?);
-            write_delimited(ds, &mut output, &opts)?;
-            output.flush()?;
+            super::write_atomic(path, |temp| {
+                let mut output = BufWriter::new(File::create(temp)?);
+                write_delimited(ds, &mut output, &opts)?;
+                Ok(output.flush()?)
+            })?;
         }
         "json" => {
-            let mut output = BufWriter::new(File::create(path)?);
-            serde_json::to_writer_pretty(&mut output, ds)?;
-            output.flush()?;
+            super::write_atomic(path, |temp| {
+                let mut output = BufWriter::new(File::create(temp)?);
+                serde_json::to_writer_pretty(&mut output, ds)?;
+                Ok(output.flush()?)
+            })?;
         }
         "raw" | "dat" => super::raw_export::write_dataset(ds, path)?,
         "h5" | "hdf5" => super::hdf5::write_dataset(ds, path)?,
@@ -68,18 +72,18 @@ pub fn read_json(path: &Path) -> Result<Dataset> {
 
 /// Combines independent channels and metadata without interpolation or clock alignment.
 /// Duplicate names gain a source prefix; groups are remapped for every source.
-pub fn combine_datasets(datasets: &[Dataset]) -> Result<Dataset> {
+pub fn combine_datasets(datasets: &[impl std::borrow::Borrow<Dataset>]) -> Result<Dataset> {
     let mut result = Dataset {
         source: "combined".into(),
         format: "Combined measurements".into(),
         ..Default::default()
     };
     let mut counts = BTreeMap::<&str, usize>::new();
-    for channel in datasets.iter().flat_map(|d| &d.channels) {
+    for channel in datasets.iter().flat_map(|d| &d.borrow().channels) {
         *counts.entry(&channel.name).or_default() += 1;
     }
     let mut next_group = 1i64;
-    for (source_index, dataset) in datasets.iter().enumerate() {
+    for (source_index, dataset) in datasets.iter().map(|d| d.borrow()).enumerate() {
         validate_dataset(dataset)?;
         let source = dataset.source.display().to_string();
         let stem = dataset
@@ -239,6 +243,22 @@ pub fn validate_delimiter(delimiter: char) -> Result<()> {
     ensure!(
         delimiter == '\t' || (!delimiter.is_control() && delimiter != '"'),
         tr!("Ungültiges Trennzeichen", "Invalid delimiter")
+    );
+    Ok(())
+}
+
+/// Reject exporting over the source, including a different path to the same entry.
+pub fn ensure_output_is_not_source(source: &Path, output: &Path) -> Result<()> {
+    if source.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let same_canonical = std::fs::canonicalize(source)
+        .ok()
+        .zip(std::fs::canonicalize(output).ok())
+        .is_some_and(|(source, output)| source == output);
+    ensure!(
+        source != output && !same_canonical,
+        tr!("Quelldatei darf nicht überschrieben werden", "Cannot overwrite the source file")
     );
     Ok(())
 }
