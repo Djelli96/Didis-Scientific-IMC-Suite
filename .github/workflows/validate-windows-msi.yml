@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_asset:
-        description: Candidate MSI asset in this repository's v0.7.1 release
+        description: Candidate MSI asset in this repository (version inferred from the file name)
         required: true
         default: Didi-Scientific-IMC-Suite-Setup-0.7.1-x64-r2.msi
         type: string
@@ -39,16 +39,18 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:CANDIDATE_ASSET -notmatch '^Didi-Scientific-IMC-Suite-Setup-0\.7\.1-x64(?:-r[0-9]+)?\.msi$') {
-            throw 'The candidate must be a version 0.7.1 MSI asset name, without any path or URL.'
+          if ($env:CANDIDATE_ASSET -notmatch '^Didi-Scientific-IMC-Suite-Setup-(?<version>[0-9]+\.[0-9]+\.[0-9]+)-x64(?:-r[0-9]+)?\.msi$') {
+            throw 'Supply a versioned MSI asset name without a path or URL.'
           }
+          $version = $Matches.version
           if ($env:CANDIDATE_SHA256 -notmatch '^[0-9A-Fa-f]{64}$') {
             throw 'candidate_sha256 must contain exactly 64 hexadecimal characters.'
           }
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          $release = 'https://github.com/Djelli96/Didis-Scientific-IMC-Suite/releases/download/v0.7.1/'
-          Invoke-WebRequest -Uri ($release + 'Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi') -OutFile artifacts/baseline.msi
-          Invoke-WebRequest -Uri ($release + $env:CANDIDATE_ASSET) -OutFile artifacts/candidate.msi
+          $release = 'https://github.com/Djelli96/IMCScientificSuite/releases/download/'
+          Invoke-WebRequest -Uri ($release + 'v0.7.1/Didi-Scientific-IMC-Suite-Setup-0.7.1-x64.msi') -OutFile artifacts/baseline.msi
+          Invoke-WebRequest -Uri ($release + "v$version/" + $env:CANDIDATE_ASSET) -OutFile artifacts/candidate.msi
+          "REQUIRE_RELEASE_TOOLS=$([version]$version -ge [version]'0.9.5')" >> $env:GITHUB_ENV
 
       - name: Exercise native MSI engine and installed converter
         shell: pwsh
@@ -57,7 +59,8 @@ jobs:
             -CandidatePath artifacts/candidate.msi `
             -CandidateSha256 $env:CANDIDATE_SHA256 `
             -BaselinePath artifacts/baseline.msi `
-            -LogDirectory artifacts/logs
+            -LogDirectory artifacts/logs `
+            -RequireReleaseTools:($env:REQUIRE_RELEASE_TOOLS -eq 'True')
 
       - name: Upload native Windows Server validation logs
         if: always()

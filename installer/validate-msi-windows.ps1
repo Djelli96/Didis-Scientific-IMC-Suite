@@ -5,7 +5,7 @@ Checks an MSI with the native Windows Installer APIs, then installs and removes 
 .DESCRIPTION
 Use -OnlyNativeOpen to inspect both packages without installing anything.
 The caller supplies local files; the CI workflow downloads only this repository's
-fixed v0.7.1 release assets. Wine results are not accepted as native validation.
+release assets. Wine results are not accepted as native validation.
 #>
 [CmdletBinding()]
 param(
@@ -13,7 +13,8 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('^[0-9A-Fa-f]{64}$')] [string] $CandidateSha256,
     [string] $BaselinePath,
     [string] $LogDirectory = 'artifacts/logs',
-    [switch] $OnlyNativeOpen
+    [switch] $OnlyNativeOpen,
+    [switch] $RequireReleaseTools
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,6 +22,10 @@ Set-StrictMode -Version Latest
 if (-not $IsWindows) { throw 'This check requires native Windows, not Linux or Wine.' }
 New-Item -ItemType Directory -Force -Path $LogDirectory | Out-Null
 $logs = (Resolve-Path -LiteralPath $LogDirectory).Path
+$executables = @('scientific_suite.exe', 'imc-info.exe', 'imc_convert.exe')
+if ($RequireReleaseTools) {
+    $executables += @('imc_test.exe', 'imc_finalize.exe', 'imc_studio.exe', 'imc_compare_runs.exe')
+}
 
 if (-not ('ScientificSuiteMsiNative' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -127,7 +132,7 @@ try {
         }
         $installAttempted = $true
         $report.install_exit_code = Invoke-LoggedProcess msiexec.exe @('/i', $candidate, '/qn', '/norestart', '/L*v', (Join-Path $logs 'install.log')) 'install' @(0, 3010)
-        foreach ($executable in @('scientific_suite.exe', 'imc-info.exe', 'imc_convert.exe', 'imc_test.exe', 'imc_finalize.exe')) {
+        foreach ($executable in $executables) {
             if (-not (Test-Path -LiteralPath (Join-Path $installDirectory $executable) -PathType Leaf)) {
                 throw "Installed executable missing: $executable"
             }
@@ -135,6 +140,11 @@ try {
         $report.converter_help_exit_code = Invoke-LoggedProcess (Join-Path $installDirectory 'imc_convert.exe') @('--help') 'converter-help'
         $helpText = Get-Content -LiteralPath (Join-Path $logs 'converter-help.stdout.txt') -Raw
         if ($helpText -notmatch 'imc_convert INPUT') { throw 'The installed converter did not return the expected help text.' }
+        if ($RequireReleaseTools) {
+            foreach ($tool in @('imc_test', 'imc_finalize', 'imc_studio', 'imc_compare_runs')) {
+                [void] (Invoke-LoggedProcess (Join-Path $installDirectory "$tool.exe") @('--help') "$tool-help")
+            }
+        }
     }
     $report.result = 'passed'
 }
@@ -146,7 +156,7 @@ finally {
     if ($installAttempted) {
         try {
             $report.uninstall_exit_code = Invoke-LoggedProcess msiexec.exe @('/x', $candidate, '/qn', '/norestart', '/L*v', (Join-Path $logs 'uninstall.log')) 'uninstall' @(0, 3010, 1605)
-            foreach ($executable in @('scientific_suite.exe', 'imc-info.exe', 'imc_convert.exe', 'imc_test.exe', 'imc_finalize.exe')) {
+            foreach ($executable in $executables) {
                 if (Test-Path -LiteralPath (Join-Path $installDirectory $executable)) { throw "Uninstall left $executable behind." }
             }
         }

@@ -8,7 +8,7 @@
     <SummaryInformation Codepage="1252" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of Didi's Scientific IMC Suite is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Djelli96/Didis-Scientific-IMC-Suite" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Djelli96/IMCScientificSuite" />
 
     <StandardDirectory Id="ProgramMenuFolder" />
     <StandardDirectory Id="LocalAppDataFolder">
@@ -37,6 +37,11 @@
           <File Source="imc_finalize.exe" />
           <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="AcceptanceTools" Type="integer" Value="1" KeyPath="yes" />
         </Component>
+        <Component Id="StudioAndComparisonTools" Guid="52CB0B63-D9F5-4A0C-808B-1BE3E49FA15A">
+          <File Source="imc_studio.exe" />
+          <File Source="imc_compare_runs.exe" />
+          <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="StudioAndComparisonTools" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
         <Component Id="Documentation" Guid="B3EDB504-D72E-4208-A5B9-D5089199EC43">
           <File Source="README.md" />
           <File Source="LICENSE" />
@@ -44,19 +49,30 @@
           <File Source="THIRD_PARTY_LICENSES.txt" />
           <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Documentation" Type="integer" Value="1" KeyPath="yes" />
         </Component>
+        <Directory Id="ExamplesFolder" Name="examples">
+          <Component Id="ProfileExample" Guid="A5FF5481-89E9-438D-9678-32DCA9F57534">
+            <File Source="examples/acceptance-profile.json" />
+            <RemoveFolder Id="RemoveExamplesFolder" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="ProfileExample" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
         <Directory Id="DocsFolder" Name="docs">
           <Component Id="ReferenceDocumentation" Guid="50D2A329-4AE7-475A-BCA9-043D6C9CFF38">
             <File Source="docs/FORMAT_SUPPORT.md" />
             <File Source="docs/VALIDATION_0.7.1.md" />
             <File Source="docs/STUDIO_TEST_HANDOFF.md" />
+            <File Source="docs/LOCAL_MEASUREMENT_PREVIEW.md" />
             <RemoveFolder Id="RemoveDocsFolder" On="uninstall" />
             <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="ReferenceDocumentation" Type="integer" Value="1" KeyPath="yes" />
           </Component>
           <Directory Id="ScreenshotsFolder" Name="screenshots">
             <Component Id="Screenshots" Guid="CC37B589-8A7B-4A68-BE02-2FBD2BF182F9">
-              <File Source="docs/screenshots/01_daten.png" />
-              <File Source="docs/screenshots/07_stromstoss.png" />
-              <File Source="docs/screenshots/08_powercurve.png" />
+              <File Source="docs/screenshots/v095_01_daten.png" />
+              <File Source="docs/screenshots/v095_02_schwingung.png" />
+              <File Source="docs/screenshots/v095_04_frequenz.png" />
+              <File Source="docs/screenshots/v095_06_bericht.png" />
+              <File Source="docs/screenshots/v095_07_stromstoss.png" />
+              <File Source="docs/screenshots/v095_08_powercurve.png" />
               <RemoveFolder Id="RemoveScreenshotsFolder" On="uninstall" />
               <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Screenshots" Type="integer" Value="1" KeyPath="yes" />
             </Component>
@@ -70,6 +86,8 @@
       <ComponentRef Id="Diagnostics" />
       <ComponentRef Id="Converter" />
       <ComponentRef Id="AcceptanceTools" />
+      <ComponentRef Id="StudioAndComparisonTools" />
+      <ComponentRef Id="ProfileExample" />
       <ComponentRef Id="Documentation" />
       <ComponentRef Id="ReferenceDocumentation" />
       <ComponentRef Id="Screenshots" />

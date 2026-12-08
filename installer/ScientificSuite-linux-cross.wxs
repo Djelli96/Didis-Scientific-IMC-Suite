@@ -9,7 +9,7 @@
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" SummaryCodepage="1252" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of Didi's Scientific IMC Suite is already installed." />
     <Media Id="1" Cabinet="ScientificSuite.cab" EmbedCab="yes" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Djelli96/Didis-Scientific-IMC-Suite" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Djelli96/IMCScientificSuite" />
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramMenuFolder" />
       <Directory Id="LocalAppDataFolder">
@@ -35,6 +35,11 @@
             <File Id="AcceptanceFinalizeExe" Source="$(var.SourceDir)/imc_finalize.exe" />
             <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="AcceptanceTools" Type="integer" Value="1" KeyPath="yes" />
           </Component>
+          <Component Id="StudioAndComparisonTools" Guid="52CB0B63-D9F5-4A0C-808B-1BE3E49FA15A" Win64="yes">
+            <File Id="StudioExe" Source="$(var.SourceDir)/imc_studio.exe" />
+            <File Id="ComparisonExe" Source="$(var.SourceDir)/imc_compare_runs.exe" />
+            <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="StudioAndComparisonTools" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
           <Component Id="Documentation" Guid="B3EDB504-D72E-4208-A5B9-D5089199EC43" Win64="yes">
             <File Id="Readme" Source="$(var.SourceDir)/README.md" />
             <File Id="License" Source="$(var.SourceDir)/LICENSE" />
@@ -42,19 +47,30 @@
             <File Id="ThirdPartyLicenses" Source="$(var.SourceDir)/THIRD_PARTY_LICENSES.txt" />
             <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Documentation" Type="integer" Value="1" KeyPath="yes" />
           </Component>
+          <Directory Id="ExamplesFolder" Name="examples">
+            <Component Id="ProfileExample" Guid="A5FF5481-89E9-438D-9678-32DCA9F57534" Win64="yes">
+              <File Id="AcceptanceProfile" Source="$(var.SourceDir)/examples/acceptance-profile.json" />
+              <RemoveFolder Id="RemoveExamplesFolder" On="uninstall" />
+              <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="ProfileExample" Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+          </Directory>
           <Directory Id="DocsFolder" Name="docs">
             <Component Id="ReferenceDocumentation" Guid="50D2A329-4AE7-475A-BCA9-043D6C9CFF38" Win64="yes">
               <File Id="FormatSupport" Source="$(var.SourceDir)/docs/FORMAT_SUPPORT.md" />
               <File Id="ReleaseValidation" Source="$(var.SourceDir)/docs/VALIDATION_0.7.1.md" />
               <File Id="StudioHandoff" Source="$(var.SourceDir)/docs/STUDIO_TEST_HANDOFF.md" />
+              <File Id="LocalPreview" Source="$(var.SourceDir)/docs/LOCAL_MEASUREMENT_PREVIEW.md" />
               <RemoveFolder Id="RemoveDocsFolder" On="uninstall" />
               <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="ReferenceDocumentation" Type="integer" Value="1" KeyPath="yes" />
             </Component>
             <Directory Id="ScreenshotsFolder" Name="screenshots">
               <Component Id="Screenshots" Guid="CC37B589-8A7B-4A68-BE02-2FBD2BF182F9" Win64="yes">
-                <File Id="DataScreenshot" Source="$(var.SourceDir)/docs/screenshots/01_daten.png" />
-                <File Id="PeakScreenshot" Source="$(var.SourceDir)/docs/screenshots/07_stromstoss.png" />
-                <File Id="PowercurveScreenshot" Source="$(var.SourceDir)/docs/screenshots/08_powercurve.png" />
+                <File Id="DataScreenshot" Source="$(var.SourceDir)/docs/screenshots/v095_01_daten.png" />
+                <File Id="VibrationScreenshot" Source="$(var.SourceDir)/docs/screenshots/v095_02_schwingung.png" />
+                <File Id="SpectrumScreenshot" Source="$(var.SourceDir)/docs/screenshots/v095_04_frequenz.png" />
+                <File Id="ReportScreenshot" Source="$(var.SourceDir)/docs/screenshots/v095_06_bericht.png" />
+                <File Id="PeakScreenshot" Source="$(var.SourceDir)/docs/screenshots/v095_07_stromstoss.png" />
+                <File Id="PowercurveScreenshot" Source="$(var.SourceDir)/docs/screenshots/v095_08_powercurve.png" />
                 <RemoveFolder Id="RemoveScreenshotsFolder" On="uninstall" />
                 <RegistryValue Root="HKCU" Key="Software\Djelli96\ScientificIMCSuite" Name="Screenshots" Type="integer" Value="1" KeyPath="yes" />
               </Component>
@@ -68,6 +84,8 @@
       <ComponentRef Id="Diagnostics" />
       <ComponentRef Id="Converter" />
       <ComponentRef Id="AcceptanceTools" />
+      <ComponentRef Id="StudioAndComparisonTools" />
+      <ComponentRef Id="ProfileExample" />
       <ComponentRef Id="Documentation" />
       <ComponentRef Id="ReferenceDocumentation" />
       <ComponentRef Id="Screenshots" />
