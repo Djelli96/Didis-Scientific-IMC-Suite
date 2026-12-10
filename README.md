@@ -8,7 +8,7 @@
 
 Die IMC Scientific Suite ist eine native Rust-Desktopanwendung für Messdaten aus imc/FAMOS sowie für Tabellen und offene Austauschformate. Sie verbindet interaktive Kurven, Signal- und Schwingungsanalyse, automatisierte Grenzwertprüfung und Berichtsexport in einer Anwendung. Die Oberfläche lässt sich zwischen Deutsch und Englisch umschalten.
 
-**Vom Python-Prototyp zur Rust-Anwendung:** Ausgangspunkt war ein Python-Programm mit rund **20.000 Zeilen Code**. Mit Unterstützung von **OpenAI Codex** und **Anthropic Claude** wurde die Implementierung überarbeitet und als native Rust-Desktopanwendung neu umgesetzt. Die veröffentlichte Desktopanwendung benötigt keine Python-Laufzeit.
+**Vom Python-Prototyp zur Rust-Anwendung:** Ausgangspunkt war ein Python-Programm mit rund **20.000 Zeilen Code**. Mit Unterstützung von **OpenAI GPT6.2 Sol** und **Anthropic Claude Opus 5.5** wurde die Implementierung überarbeitet und als native Rust-Desktopanwendung neu umgesetzt. Die veröffentlichte Desktopanwendung benötigt keine Python-Laufzeit.
 
 **Dank an die Referenzprojekte.** Die Arbeit ihrer Autorinnen, Autoren und Mitwirkenden war eine wichtige Grundlage für Formatabgleich, Optimierung und Tests der Rust-Implementierung:
 
